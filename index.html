@@ -522,7 +522,7 @@
   .slip .info div{display:flex;gap:8px}
   .slip .info span{color:#86868B;min-width:96px}
   .slip h5{font-size:11.5px;margin:12px 0 6px;color:var(--navy);display:flex;gap:6px;align-items:center}
-  .slip h5 i{font-style:normal;background:var(--navy);color:#fff;width:17px;height:17px;border-radius:99px;display:inline-grid;place-items:center;font-size:10px}
+  .slip h5 i{font-style:normal;background:var(--navy);color:#fff;width:17px;height:17px;border-radius:99px;display:block;flex:none;text-align:center;line-height:17px;font-size:10px}
   .slip .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
   .slip .stats div{background:#F5F5F7;border-radius:8px;padding:6px 10px}
   .slip .stats span{display:block;color:#86868B;font-size:9.5px}
@@ -580,8 +580,8 @@
         <input id="period" type="month" class="input" style="width:170px;border-radius:99px">
       </div>
       <button class="icon-btn" title="ตั้งค่า" onclick="openSettings()" style="border:1px solid var(--line)"><i data-lucide="settings"></i></button>
-      <button class="btn btn-ghost hide-sm" onclick="printAll()" id="btnPrintAll"><i data-lucide="printer"></i>Pay Slip ทั้งหมด</button>
-      <button class="btn btn-primary" onclick="exportExcel()" id="btnExport"><i data-lucide="sheet"></i><span class="hide-sm">Export Excel</span></button>
+      <button class="btn btn-ghost hide-sm" onclick="openExport('pdf')" id="btnPrintAll"><i data-lucide="file-down"></i>Pay Slip / PDF</button>
+      <button class="btn btn-primary" onclick="openExport('excel')" id="btnExport"><i data-lucide="sheet"></i><span class="hide-sm">Export Excel</span></button>
     </div>
     <div class="navbar"><div class="wrap navbar-in">
       <div class="ntabs" id="viewSeg">
@@ -640,6 +640,7 @@
         </label>
         <div class="file-status" id="stDF"><span class="dot"></span><div class="fs-main"><div>ยังไม่มีข้อมูล DF</div><div>ต้องมีอย่างน้อย: ชื่อแพทย์ และยอด DF</div></div></div>
         <div class="links">
+          <label class="btn btn-text btn-sm"><i data-lucide="refresh-cw"></i>อัปโหลดไฟล์ใหม่แทนที่<input type="file" hidden accept=".xlsx,.xls,.csv,.txt" multiple onchange="handleFiles(this.files,'df');this.value=''"></label>
           <button class="btn btn-text btn-sm" onclick="openAddDoctor()"><i data-lucide="user-plus"></i>เพิ่มแพทย์ด้วยมือ</button>
           <button class="btn btn-text btn-sm" onclick="downloadTemplate('df')"><i data-lucide="download"></i>เทมเพลต</button>
         </div>
@@ -713,6 +714,7 @@
 </div>
 <div class="toast" id="toast"></div>
 <div id="printArea"></div>
+<datalist id="bankList"><option value="TTB"><option value="KBANK"><option value="SCB"><option value="BBL"><option value="KTB"><option value="BAY"><option value="GSB"><option value="UOB"><option value="CIMB"><option value="จ่ายบริษัท"></datalist>
 
 <script>
 /* =========================================================================
@@ -1318,6 +1320,8 @@ function openBreakdown(key) {
     <div class="fgrid c3">
       <div class="field"><label>ประเภท / แบบการคิด</label><select class="select" onchange="updP('${esc(key)}','type',+this.value)">${typeOptions(r.type)}</select></div>
       <div class="field"><label>รหัสทันตแพทย์</label><input class="input" value="${esc(p.code || r.code)}" onchange="updP('${esc(key)}','code',this.value)"></div>
+      <div class="field"><label>ธนาคาร</label><input class="input" list="bankList" value="${esc(p.bank || '')}" placeholder="เช่น TTB, KBANK, จ่ายบริษัท" onchange="updP('${esc(key)}','bank',this.value.trim())"></div>
+      <div class="field"><label>เลขบัญชีธนาคาร</label><input class="input num" value="${esc(p.acct || '')}" placeholder="000-0-00000-0" onchange="updP('${esc(key)}','acct',this.value.trim())"></div>
       <div class="field"><label>สาขาหลัก</label><input class="input" value="${esc(p.branch)}" placeholder="${esc(r.branch || 'อัตโนมัติ')}" onchange="updP('${esc(key)}','branch',this.value)"></div>
       ${r.type === 3 ? `
       <div class="field"><label>รายได้ประกันตามสัญญา (บาท/เดือน)</label><input class="input num" type="number" value="${p.guarantee}" onchange="updP('${esc(key)}','guarantee',+this.value)"></div>
@@ -1721,9 +1725,19 @@ function rolesFor() {
 const colName = c => { let s = ''; c++; while (c > 0) { const m = (c - 1) % 26; s = String.fromCharCode(65 + m) + s; c = Math.floor((c - 1) / 26); } return s; };
 function cellText(v) { if (v instanceof Date) return thDate(parseDate(v)); return v == null ? '' : String(v); }
 
+/** คอลัมน์ยอดชำระบัตรเครดิตทุกเครื่อง EDC (เช่น บัตรเครดิต TTB + บัตรเครดิต KTB) */
+function cardCols(header, M) {
+  const cs = new Set(M.card >= 0 ? [M.card] : []);
+  (header || []).forEach((h, c) => {
+    const t = String(h ?? '').trim(); if (!t || /(ค่าธรรมเนียม|fee|เดบิต|debit)/i.test(t)) return;
+    if (/(บัตรเครดิต|credit\s*card|edc|visa|master)/i.test(t) || /^(edc\s*)?(ttb|ktb|kbank|scb|bbl)$/i.test(t)) cs.add(c);
+  });
+  return [...cs].sort((a, b) => a - b);
+}
 function extract() {
   const rows = IMP.sheets[IMP.sheet] || [], h = IMP.headerRow, M = IMP.map, out = [];
   const header = rows[h] || [];
+  const CC = IMP.kind === 'df' ? cardCols(header, M) : [];
   const per = state.period || defaultPeriod();
   let skipped = 0;
   const cell = (r, k) => M[k] >= 0 ? r[M[k]] : null;
@@ -1737,7 +1751,7 @@ function extract() {
       const amount = parseNum(cell(r, 'amount')); if (amount == null) { skipped++; continue; }
       const o = { ...base, date: M.date >= 0 ? parseDate(cell(r, 'date')) : null, amount };
       if (M.fee >= 0) o.fee = parseNum(cell(r, 'fee')) || 0;
-      if (M.card >= 0) { o._card = parseNum(cell(r, 'card')) || 0; o._rc = M.receipt >= 0 ? cleanName(cell(r, 'receipt')) : ''; }
+      if (CC.length) { o._card = CC.reduce((a, c) => a + Math.abs(parseNum(r[c]) || 0), 0); o._rc = M.receipt >= 0 ? cleanName(cell(r, 'receipt')) : ''; }
       out.push(o);
     } else if (IMP.mode === 'long') {
       const date = parseDate(cell(r, 'date')); if (!date) { skipped++; continue; }
@@ -1765,21 +1779,27 @@ function extract() {
       if (!any) skipped++;
     }
   }
-  if (IMP.kind === 'df' && M.card >= 0) { // ใบเสร็จใดมีการรูดบัตร → DF ทุกบรรทัดของใบนั้นเสียค่าธรรมเนียม
+  if (IMP.kind === 'df' && CC.length) { // ใบเสร็จใดมีการรูดบัตร (เครื่อง EDC ใดก็ได้) → DF ทุกบรรทัดของใบนั้นเสียค่าธรรมเนียม
     const cardRc = new Set(out.filter(o => o._card > 0 && o._rc).map(o => o.branch + '|' + o._rc));
     out.forEach(o => { o.card = o._rc ? cardRc.has(o.branch + '|' + o._rc) : o._card > 0; delete o._card; delete o._rc; });
   }
   return { out, skipped };
 }
 
+function impBranches() { return [...new Set(extract().out.map(o => o.branch).filter(Boolean))]; }
 function renderImport() {
   const rows = IMP.sheets[IMP.sheet] || [], header = rows[IMP.headerRow] || [];
+  if (!IMP.how) { // ค่าเริ่มต้น: ไฟล์แรก = แทนที่ (ทั้งหมด หรือเฉพาะสาขาที่อยู่ในไฟล์ ถ้าข้อมูลเดิมมีสาขาอื่นด้วย) · ไฟล์ถัดไป = เพิ่มต่อ
+    const bs = new Set(impBranches()), old = new Set(state[IMP.kind].map(o => o.branch).filter(Boolean));
+    IMP.how = IMP.append ? 'append' : (bs.size && [...old].some(b => !bs.has(b)) ? 'branch' : 'all');
+  }
   const ncol = Math.max(header.length, ...rows.slice(IMP.headerRow, IMP.headerRow + 12).map(r => (r || []).length));
   const roles = rolesFor();
   const mapped = {}, roleAt = {}; roles.forEach(([r]) => { if (IMP.map[r] >= 0) { mapped[IMP.map[r]] = ROLE_TH[r]; roleAt[IMP.map[r]] = r; } });
   const pvText = (v, c) => roleAt[c] === 'date' && typeof v === 'number' ? thDate(parseDate(v)) : (roleAt[c] === 'tin' || roleAt[c] === 'tout') && typeof v === 'number' ? fmtTime(v) : cellText(v);
   const dcs = IMP.kind === 'roster' && IMP.mode === 'grid' ? dayCols(header).filter(d => !Object.values(IMP.map).includes(d.c)) : [];
   dcs.forEach(d => mapped[d.c] = mapped[d.c] || 'วันที่ ' + (d.day || thDate(d.iso)));
+  if (IMP.kind === 'df') cardCols(header, IMP.map).forEach(c => mapped[c] = mapped[c] || 'บัตรเครดิต (EDC)');
   const opts = sel => `<option value="-1">— ไม่ใช้ —</option>` + Array.from({ length: ncol }, (_, c) => `<option value="${c}" ${sel === c ? 'selected' : ''}>${colName(c)} · ${esc(cellText(header[c]).slice(0, 28) || '(ว่าง)')}</option>`).join('');
   const { out, skipped } = extract();
   const docs = new Set(out.map(o => o.key)).size;
@@ -1804,12 +1824,14 @@ function renderImport() {
       <tbody>${pvRows.map(r => `<tr>${Array.from({ length: ncol }, (_, c) => `<td class="${mapped[c] ? 'm' : ''}">${esc(pvText((r || [])[c], c))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
     <div class="flex items-center gap-3 mt-4 flex-wrap">
       <span class="badge ${ok ? 'b-ok' : 'b-red'}" style="font-size:12px;padding:5px 10px"><i data-lucide="${ok ? 'check-circle-2' : 'alert-circle'}"></i>${ok ? `พบ ${fmt0(docs)} แพทย์ · ${fmt0(out.length)} รายการ${IMP.kind === 'df' ? ` · ${fmt(total)} บาท` : ''}` : 'ยังจับคู่คอลัมน์ไม่ครบ หรือไม่พบข้อมูล'}</span>
+      ${IMP.kind === 'df' ? (() => { const cc = cardCols(header, IMP.map); return cc.length ? `<span class="badge b-info" style="font-size:12px;padding:5px 10px"><i data-lucide="credit-card"></i>บัตรเครดิต ${cc.length} เครื่อง: ${cc.map(c => esc(cellText(header[c]))).join(' + ')} · รูดบัตร ${fmt0(out.filter(o => o.card).length)} รายการ</span>` : '<span class="badge b-warn" style="font-size:12px;padding:5px 10px"><i data-lucide="credit-card"></i>ไม่พบคอลัมน์บัตรเครดิต</span>'; })() : ''}
       ${skipped ? `<span class="muted" style="font-size:12px">ข้าม ${fmt0(skipped)} แถว (รวมยอด / ว่าง / ข้อมูลไม่ครบ)</span>` : ''}
       ${IMP.pdf ? `<button class="btn btn-text btn-sm" onclick="pdfToText()"><i data-lucide="text-cursor-input"></i>แก้ไขเป็นข้อความเอง</button>` : ''}
     </div>
   </div>
   <div class="m-foot">
-    ${IMP.target !== 'portal' && state[IMP.kind].length ? `<label class="tgl" style="margin-right:auto;gap:10px;font-size:12.5px"><input type="checkbox" ${IMP.append ? 'checked' : ''} onchange="IMP.append=this.checked"><span class="sw"></span><span>เพิ่มต่อจากข้อมูลเดิม (หลายสาขา)</span></label>` : ''}
+    ${IMP.target !== 'portal' && state[IMP.kind].length ? `<div style="margin-right:auto;display:flex;flex-direction:column;gap:4px"><span class="muted" style="font-size:11.5px">มีข้อมูล${IMP.kind === 'df' ? ' DF' : 'ตารางเวร'}เดิม ${fmt0(state[IMP.kind].length)} รายการ — ไฟล์นี้จะ:</span>
+      <div class="seg">${[['all', 'แทนที่ทั้งหมด'], ['branch', `แทนที่เฉพาะสาขาในไฟล์ (${impBranches().length})`], ['append', 'เพิ่มต่อ']].map(([v, l]) => `<button class="${IMP.how === v ? 'on' : ''}" onclick="IMP.how='${v}';renderImport()">${l}</button>`).join('')}</div></div>` : ''}
     <button class="btn btn-ghost" onclick="cancelImport()">ยกเลิก</button>
     <button class="btn btn-primary" ${ok ? '' : 'disabled'} onclick="commitImport()"><i data-lucide="check"></i>นำเข้า</button>
   </div>`);
@@ -1834,14 +1856,21 @@ async function commitImport() {
   const skipped = out.filter(o => o.date && !o.date.startsWith(state.period)).length;
   out = out.filter(o => !o.date || o.date.startsWith(state.period));
   if (kind === 'roster') state.signInfo = null;
-  if (!imp.append) { state[kind] = []; state.files[kind] = []; }
+  const how = imp.how || (imp.append ? 'append' : 'all'); let replaced = 0;
+  if (how === 'all') { replaced = state[kind].length; state[kind] = []; state.files[kind] = []; }
+  else if (how === 'branch') {
+    const bs = new Set(out.map(o => o.branch).filter(Boolean)), before = state[kind].length;
+    state[kind] = state[kind].filter(o => !bs.has(o.branch)); replaced = before - state[kind].length;
+    state.files[kind] = state.files[kind].filter(f => f !== imp.fileName);
+  }
   state[kind] = state[kind].concat(out);
-  state.files[kind].push(imp.fileName);
+  state.files[kind] = [...state.files[kind].filter(f => f !== imp.fileName), imp.fileName];
   syncPeriodInputs();
   // carry codes into profiles
   out.forEach(o => { const p = profile(o.key, o.name); if (o.code && !p.code) p.code = o.code; });
   closeModal(); renderAll(); renderPeriodBar();
-  toast(`นำเข้า ${fmt0(out.length)} รายการจาก ${imp.fileName} เข้างวด ${periodShort(state.period)}${skipped ? ` · ข้าม ${fmt0(skipped)} รายการของเดือนอื่น` : ''}`);
+  const nCard = kind === 'df' ? out.filter(o => o.card).length : 0;
+  toast(`นำเข้า ${fmt0(out.length)} รายการจาก ${imp.fileName} เข้างวด ${periodShort(state.period)}${replaced ? ` · แทนที่ข้อมูลเดิม ${fmt0(replaced)} รายการ` : ''}${nCard ? ` · รูดบัตร ${fmt0(nCard)} รายการ` : ''}${skipped ? ` · ข้าม ${fmt0(skipped)} รายการของเดือนอื่น` : ''}`);
   imp._done?.();
 }
 
@@ -2012,6 +2041,225 @@ function exportExcel() {
 }
 
 /* =========================================================================
+   EXPORT CENTER — Excel รวมสาขา (หน้าแรกสรุปทุกสาขา) · PDF Pay Slip รายคน · ธนาคาร / เลขบัญชี
+   ========================================================================= */
+const EXP = { sel: null, tab: 'excel', open: {} };
+const brOf = r => canonBranch(r.branch) || r.branch || 'ไม่ระบุสาขา';
+function expGroups() {
+  const by = {};
+  [...RESULTS].sort((a, b) => a.name.localeCompare(b.name, 'th')).forEach(r => (by[brOf(r)] = by[brOf(r)] || []).push(r));
+  const code = b => (FB.branches.find(x => canonBranch(x.name) === b) || {}).code || '';
+  return Object.keys(by).sort((a, b) => (code(a) || 'z' + a).localeCompare(code(b) || 'z' + b)).map(b => ({ b, code: code(b), rows: by[b] }));
+}
+function openExport(tab) {
+  if (!RESULTS.length) { toast('ยังไม่มีข้อมูลสำหรับ Export', 'alert-circle'); return; }
+  if (tab) EXP.tab = tab;
+  if (!EXP.sel || EXP.sel.period !== state.period) EXP.sel = { period: state.period, keys: new Set(RESULTS.map(r => r.key)) };
+  RESULTS.forEach(r => { if (!EXP.sel.seen?.has(r.key)) EXP.sel.keys.add(r.key); }); EXP.sel.seen = new Set(RESULTS.map(r => r.key));
+  renderExport();
+}
+function renderExport() {
+  const G = expGroups(), K = EXP.sel.keys, nSel = RESULTS.filter(r => K.has(r.key)).length;
+  const tabs = [['excel', 'sheet', 'Excel รวมสาขา'], ['pdf', 'file-down', 'PDF Pay Slip'], ['bank', 'landmark', 'ธนาคาร / เลขบัญชี']];
+  const pick = G.map(g => { const on = g.rows.filter(r => K.has(r.key)).length, all = on === g.rows.length;
+    return `<div style="border-bottom:1px solid var(--line)">
+      <div class="flex items-center gap-3" style="padding:10px 14px">
+        <input type="checkbox" class="ck" ${all ? 'checked' : ''} ${on && !all ? 'data-mixed="1"' : ''} onchange="expToggleBranch('${esc(g.b)}',this.checked)">
+        <button class="btn-text" style="flex:1;text-align:left;font-weight:600;font-size:14px" onclick="EXP.open['${esc(g.b)}']=!EXP.open['${esc(g.b)}'];renderExport()">${g.code ? `<span class="code-b num" style="font-size:11px">${esc(g.code)}</span> ` : ''}${esc(g.b)} <span class="muted" style="font-weight:400;font-size:12px">· ${on}/${g.rows.length} ท่าน</span></button>
+        <span class="num" style="font-size:13px">${fmt(g.rows.filter(r => K.has(r.key)).reduce((a, r) => a + r.net, 0))}</span>
+        <i data-lucide="${EXP.open[g.b] ? 'chevron-up' : 'chevron-down'}" style="width:16px;height:16px;color:var(--muted);cursor:pointer" onclick="EXP.open['${esc(g.b)}']=!EXP.open['${esc(g.b)}'];renderExport()"></i></div>
+      ${EXP.open[g.b] ? `<div style="padding:0 14px 10px 44px;display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:4px 14px">${g.rows.map(r => `<label class="flex items-center gap-2" style="font-size:13px;cursor:pointer"><input type="checkbox" ${K.has(r.key) ? 'checked' : ''} onchange="this.checked?EXP.sel.keys.add('${esc(r.key)}'):EXP.sel.keys.delete('${esc(r.key)}');renderExport()">${esc(r.name)}${r.type === 5 ? ' <span class="badge b-red" style="font-size:10px">RDM</span>' : ''}</label>`).join('')}</div>` : ''}
+    </div>`; }).join('');
+  let body;
+  if (EXP.tab === 'bank') {
+    const rows = []; const seen = new Set();
+    G.forEach(g => g.rows.forEach(r => { const k = r.docKey || r.key; if (seen.has(k)) return; seen.add(k); rows.push({ k, r, b: g.b }); }));
+    body = `<div class="flex items-center gap-2 mb-3 flex-wrap"><span class="muted" style="font-size:12.5px;flex:1">คลิกช่องเพื่อพิมพ์ ธนาคาร / เลขบัญชี — บันทึกอัตโนมัติ ใช้ต่อทุกงวด (แพทย์ที่ทำหลายสาขาใช้บัญชีเดียวกัน)</span>
+        <label class="btn btn-ghost btn-sm"><i data-lucide="file-up"></i>นำเข้าจาก Excel<input type="file" hidden accept=".xlsx,.xls,.csv" onchange="importBank(this.files[0]);this.value=''"></label></div>
+      <div style="border:1px solid var(--line);border-radius:14px;overflow:auto;max-height:52vh"><table class="daily"><thead><tr><th>ทันตแพทย์</th><th>สาขา</th><th style="width:170px">ธนาคาร</th><th style="width:200px">เลขบัญชี</th></tr></thead><tbody>
+      ${rows.map(({ k, r, b }) => { const p = state.doctors[k] || {}; return `<tr><td><b style="font-weight:500">${esc(r.name)}</b>${r.code ? ` <span class="muted" style="font-size:11px">${esc(r.code)}</span>` : ''}</td><td class="muted" style="font-size:12px">${esc(b)}</td>
+        <td><input class="input" style="height:34px" list="bankList" value="${esc(p.bank || '')}" placeholder="TTB" onchange="setBank('${esc(k)}','bank',this.value)"></td>
+        <td><input class="input num" style="height:34px" value="${esc(p.acct || '')}" placeholder="เลขบัญชี" onchange="setBank('${esc(k)}','acct',this.value)"></td></tr>`; }).join('')}
+      </tbody></table></div>`;
+  } else body = `<div class="flex items-center gap-3 mb-2"><b style="font-size:13px">เลือกสาขา / แพทย์</b><span class="muted" style="font-size:12px;flex:1">คลิกชื่อสาขาเพื่อเลือกรายคน</span>
+      <button class="btn btn-text btn-sm" onclick="RESULTS.forEach(r=>EXP.sel.keys.add(r.key));renderExport()">เลือกทั้งหมด</button><button class="btn btn-text btn-sm" onclick="EXP.sel.keys.clear();renderExport()">ไม่เลือก</button></div>
+    <div style="border:1px solid var(--line);border-radius:14px;overflow:auto;max-height:46vh">${pick}</div>
+    ${EXP.tab === 'excel' ? `<div class="group mt-4" style="background:#F5F9FF;border-color:#DCE8FB;margin-bottom:0;font-size:12.5px">ไฟล์ Excel 1 ไฟล์: <b>หน้าแรก = สรุปยอดทุกสาขา</b> · <b>รวมทุกสาขา (รายคน)</b> · แผ่นงานแยกแต่ละสาขา (รูปแบบเดียวกับรายงานสรุป DF + เงินประกัน) พร้อมธนาคาร / เลขบัญชี</div>`
+      : `<div class="group mt-4" style="background:#F5F9FF;border-color:#DCE8FB;margin-bottom:0;font-size:12.5px">ดาวน์โหลด Pay Slip เป็น <b>PDF แยกไฟล์รายคน</b> (1 หน้า A4) รวมใน ZIP แยกโฟลเดอร์ตามสาขา · หรือพิมพ์รวมทีเดียว</div>`}`;
+  const foot = EXP.tab === 'excel' ? `<button class="btn btn-text" style="margin-right:auto" onclick="closeModal();exportExcel()">Excel แบบละเอียด (รายวัน / แจ้งเตือน)</button><button class="btn btn-ghost" onclick="closeModal()">ปิด</button><button class="btn btn-primary" ${nSel ? '' : 'disabled'} onclick="exportBranchExcel()"><i data-lucide="sheet"></i>Export Excel (${nSel} ท่าน)</button>`
+    : EXP.tab === 'pdf' ? `<button class="btn btn-ghost" style="margin-right:auto" ${nSel ? '' : 'disabled'} onclick="closeModal();printKeys(RESULTS.filter(r=>EXP.sel.keys.has(r.key)).sort((a,b)=>brOf(a).localeCompare(brOf(b),'th')).map(r=>r.key))"><i data-lucide="printer"></i>พิมพ์รวม</button><button class="btn btn-ghost" onclick="closeModal()">ปิด</button><button class="btn btn-primary" ${nSel ? '' : 'disabled'} onclick="guard(this,()=>downloadPDFs(RESULTS.filter(r=>EXP.sel.keys.has(r.key)).map(r=>r.key)))"><i data-lucide="file-down"></i>ดาวน์โหลด PDF (${nSel} ท่าน)</button>`
+    : `<button class="btn btn-primary" onclick="closeModal()">เสร็จ</button>`;
+  openModal(`${mHead('Export / ดาวน์โหลด', `งวด ${periodShort(state.period)} · เลือกแล้ว ${nSel} จาก ${RESULTS.length} รายการ`, '<i data-lucide="download" style="width:19px;height:19px"></i>')}
+    <div class="m-body"><div class="seg mb-4">${tabs.map(([v, i, l]) => `<button class="${EXP.tab === v ? 'on' : ''}" style="display:inline-flex;align-items:center;gap:6px" onclick="EXP.tab='${v}';renderExport()"><i data-lucide="${i}" style="width:15px;height:15px"></i>${l}</button>`).join('')}</div>${body}</div>
+    <div class="m-foot">${foot}</div>`, 'md');
+  document.querySelectorAll('#modal input[data-mixed]').forEach(x => x.indeterminate = true);
+}
+function expToggleBranch(b, on) { RESULTS.filter(r => brOf(r) === b).forEach(r => on ? EXP.sel.keys.add(r.key) : EXP.sel.keys.delete(r.key)); renderExport(); }
+function setBank(k, f, v) {
+  if (roBlock()) { renderExport(); return; }
+  state.doctors[k] = state.doctors[k] || {}; state.doctors[k][f] = String(v).trim(); renderAll();
+}
+async function importBank(file) {
+  if (!file || roBlock()) return;
+  try {
+    const sheets = (await readAny(file)).sheets; let n = 0;
+    const keys = new Map(); RESULTS.forEach(r => keys.set(nkey(r.name), r.docKey || r.key));
+    Object.values(sheets).forEach(rows => {
+      const hi = rows.findIndex(r => r && r.some(c => /ทันตแพทย์|ชื่อ/.test(String(c ?? ''))) && r.some(c => /บัญชี|ธนาคาร/.test(String(c ?? ''))));
+      if (hi < 0) return; const H = rows[hi].map(c => String(c ?? '').trim());
+      const cN = H.findIndex(h => /ทันตแพทย์|ชื่อ/.test(h)), cB = H.findIndex(h => /ธนาคาร|bank/i.test(h)), cA = H.findIndex(h => /เลขบัญชี|เลขที่บัญชี|account/i.test(h));
+      rows.slice(hi + 1).forEach(r => {
+        if (!r || !r[cN]) return; const k = keys.get(nkey(cleanName(r[cN]))); if (!k) return;
+        const bank = cB >= 0 ? String(r[cB] ?? '').trim() : '', acct = cA >= 0 ? String(r[cA] ?? '').trim() : '';
+        if (!bank && !acct) return;
+        state.doctors[k] = state.doctors[k] || {}; if (bank) state.doctors[k].bank = bank; if (acct) state.doctors[k].acct = acct; n++;
+      });
+    });
+    renderAll(); renderExport(); toast(n ? `นำเข้าธนาคาร / เลขบัญชี ${n} ท่าน` : 'ไม่พบคอลัมน์ ทันตแพทย์ / ธนาคาร / เลขบัญชี ที่ตรงกับแพทย์ในงวดนี้', n ? 'check-circle-2' : 'alert-circle');
+  } catch (e) { toast('อ่านไฟล์ไม่สำเร็จ: ' + e.message, 'alert-circle'); }
+}
+
+/* ---------- Excel รวมสาขา ---------- */
+function exportBranchExcel() {
+  const S = state.settings, K = EXP.sel.keys;
+  const G = expGroups().map(g => ({ ...g, rows: g.rows.filter(r => K.has(r.key)) })).filter(g => g.rows.length);
+  const [y, m] = state.period.split('-').map(Number), monTH = `${TH_MONTHS[m - 1]} ${y + 543}`;
+  const H = ['ลำดับ', 'สาขา', 'ทันตแพทย์', 'รหัสแพทย์', 'วันทำงาน', 'DF ที่ทำได้จริง', 'การันตีขั้นต่ำ\n(รายวัน)', 'การันตี\nรายเดือน', 'Top-up', 'หักค่าธรรมเนียม\nบัตร', 'รายได้รวม\nก่อนหักภาษี', 'ส่วนต่างประกัน\n(HQ จ่ายเพิ่ม)', 'ภาษีหัก 3%\n(มาตรา 40(6))', 'ยอดรับสุทธิ\n(ยอดโอน)', 'ธนาคาร', 'เลขบัญชี'].map(h => h.replace(/\\n/g, '\n'));
+  const NC = H.length, W = [6, 13, 28, 11, 9, 15, 14, 14, 12, 13, 15, 15, 13, 15, 11, 16];
+  const B = XS.border, F = (o = {}) => XS.font(o), fill = c => ({ fgColor: { rgb: c } });
+  const ST = {
+    title: { font: F({ sz: 14, bold: true, color: { rgb: 'FFFFFF' } }), fill: fill('1F4E79'), alignment: { horizontal: 'center', vertical: 'center' } },
+    br: { font: F({ bold: true, color: { rgb: 'FFFFFF' } }), fill: fill('2E75B6'), alignment: { vertical: 'center' } },
+    head: { font: F({ bold: true, color: { rgb: 'FFFFFF' }, sz: 10 }), fill: fill('1F4E79'), alignment: { horizontal: 'center', vertical: 'center', wrapText: true }, border: B },
+    headB: { font: F({ bold: true, color: { rgb: 'FFFFFF' }, sz: 10 }), fill: fill('00703C'), alignment: { horizontal: 'center', vertical: 'center', wrapText: true }, border: B },
+    tot: { font: F({ bold: true, color: { rgb: 'FFFFFF' } }), fill: fill('F4752C'), border: B, alignment: { horizontal: 'center', vertical: 'center' } },
+    totN: { font: F({ bold: true, color: { rgb: 'FFFFFF' } }), fill: fill('F4752C'), border: B, numFmt: '#,##0.00' },
+  };
+  const rowSty = (alt, c, v) => {
+    const bg = alt ? 'D9D9D9' : 'F2F7FC', base = { font: F(), fill: fill(bg), border: B, alignment: { vertical: 'center' } };
+    if (c === 0 || c === 4) return { ...base, alignment: { horizontal: 'center', vertical: 'center' }, font: F(c === 4 ? { color: { rgb: '0000FF' } } : {}), ...(c === 4 ? { fill: fill(alt ? 'D9D9D9' : 'FFF2CC') } : {}) };
+    if (c === 1) return { ...base, font: F({ bold: true, sz: 12 }), alignment: { horizontal: 'center', vertical: 'center' } };
+    if (c === 2) return { ...base, font: F({ bold: true, sz: 12 }) };
+    if (c === 5) return { ...base, numFmt: '#,##0.00', font: F({ color: { rgb: '548235' } }) };
+    if (c === 7) return { ...base, numFmt: '#,##0.00', font: F({ color: { rgb: '0000FF' } }), fill: fill(alt ? 'D9D9D9' : 'FCE4D6') };
+    if (c === 11) return { ...base, numFmt: '#,##0.00', fill: fill(alt ? 'D9D9D9' : 'E2EFDA') };
+    if (c === 13) return { ...base, numFmt: '#,##0.00', font: F({ bold: true }) };
+    if (c >= 14) return { ...base, font: F({ bold: c === 15, sz: c === 15 ? 12 : 11 }), alignment: { horizontal: c === 15 ? 'right' : 'left', vertical: 'center' } };
+    return typeof v === 'number' ? { ...base, numFmt: '#,##0.00' } : base;
+  };
+  const docRow = (r, i, b) => {
+    const p = r.p || {}, monthly = r.type === 5 || (r.type === 3 && !r.opDaily);
+    return [i + 1, b, r.name, r.code || '', r.days, r.earned, monthly ? 0 : r.G, monthly ? r.G : 0, r.topAmt, -(r.feeApplied || 0), r.final, r.hqTop, -r.wht, r.net, p.bank || '', p.acct ? String(p.acct) : ''];
+  };
+  const sumIdx = [4, 5, 6, 7, 8, 9, 10, 11, 12, 13];
+  /** ใส่บล็อกของ 1 สาขาลงในแผ่นงาน (หัวสาขา / หัวตาราง / รายคน / รวม) */
+  const block = (aoa, sty, merges, g) => {
+    const r0 = aoa.length;
+    aoa.push([`สาขา${/^[ก-๙]/.test(g.b) ? '' : ' '}${g.b}${g.code ? ` (${g.code})` : ''} — ${S.coName}`, ...Array(NC - 1).fill('')]); sty[r0] = () => ST.br; merges.push({ s: { r: r0, c: 0 }, e: { r: r0, c: NC - 1 } });
+    aoa.push(H.slice()); sty[r0 + 1] = c => c >= 14 ? ST.headB : ST.head;
+    g.rows.forEach((r, i) => { aoa.push(docRow(r, i, g.b)); const alt = i % 2 === 0; sty[aoa.length - 1] = (c, v) => rowSty(alt, c, v); });
+    const first = r0 + 3, last = aoa.length, tr = ['', `รวมสุทธิ สาขา${/^[ก-๙]/.test(g.b) ? '' : ' '}${g.b} (${g.rows.length} ท่าน)`, '', '', ...Array(NC - 4).fill('')];
+    sumIdx.forEach(c => tr[c] = { f: `SUM(${colName(c)}${first}:${colName(c)}${last})`, v: g.rows.reduce((a, r) => a + (docRow(r, 0, '')[c] || 0), 0) });
+    aoa.push(tr); const t = aoa.length - 1; sty[t] = c => sumIdx.includes(c) ? (c === 4 ? ST.tot : ST.totN) : ST.tot; merges.push({ s: { r: t, c: 1 }, e: { r: t, c: 3 } });
+    return { totalRow: t + 1 };
+  };
+  const mk = (aoa, sty, merges, widths, extra) => {
+    const plain = aoa.map(row => row.map(v => v && typeof v === 'object' ? v.v : v));
+    const ws = XLSX.utils.aoa_to_sheet(plain);
+    aoa.forEach((row, r) => row.forEach((v, c) => {
+      const ref = XLSX.utils.encode_cell({ r, c }); if (!ws[ref]) ws[ref] = { t: 's', v: '' };
+      if (v && typeof v === 'object') { ws[ref] = { t: 'n', v: v.v, f: v.f }; }
+      if (c === 15 && typeof plain[r][c] === 'string' && plain[r][c]) ws[ref].t = 's';
+      const st = sty[r] ? sty[r](c, plain[r][c]) : null; if (st) { ws[ref].s = st; if (st.numFmt) ws[ref].z = st.numFmt; }
+    }));
+    ws['!cols'] = widths.map(w => ({ wch: w })); ws['!merges'] = merges; if (extra) Object.assign(ws, extra); return ws;
+  };
+  const wb = XLSX.utils.book_new();
+  const titleRow = (aoa, sty, merges, txt, nc) => { aoa.push([txt, ...Array(nc - 1).fill('')]); sty[aoa.length - 1] = () => ST.title; merges.push({ s: { r: aoa.length - 1, c: 0 }, e: { r: aoa.length - 1, c: nc - 1 } }); };
+
+  // 1) หน้าแรก: สรุปยอดแต่ละสาขา
+  { const aoa = [], sty = {}, merges = [], HS = ['ลำดับ', 'รหัสสาขา', 'สาขา', 'จำนวนแพทย์', 'วันทำงานรวม', 'DF ที่ทำได้จริง', 'การันตีขั้นต่ำ\n(รายวัน)', 'การันตี\nรายเดือน', 'Top-up', 'หักค่าธรรมเนียม\nบัตร', 'รายได้รวม\nก่อนหักภาษี', 'ส่วนต่างประกัน\n(HQ จ่ายเพิ่ม)', 'ภาษีหัก 3%', 'ยอดรับสุทธิ\n(ยอดโอน)'].map(h => h.replace(/\\n/g, '\n'));
+    titleRow(aoa, sty, merges, `รายงานสรุปยอด DF + เงินประกันขั้นต่ำ ประจำเดือน ${monTH} — สรุปรายสาขา`, HS.length);
+    aoa.push([`${S.coName} · พิมพ์เมื่อ ${thDate(new Date().toISOString().slice(0, 10))} · ${G.length} สาขา · แพทย์ ${G.reduce((a, g) => a + g.rows.length, 0)} รายการ`, ...Array(HS.length - 1).fill('')]); sty[1] = () => ({ font: F({ color: { rgb: '595959' } }) }); merges.push({ s: { r: 1, c: 0 }, e: { r: 1, c: HS.length - 1 } });
+    aoa.push(HS); sty[2] = () => ST.head;
+    G.forEach((g, i) => { const sm = c => g.rows.reduce((a, r) => a + (docRow(r, 0, '')[c] || 0), 0);
+      aoa.push([i + 1, g.code, g.b, g.rows.length, sm(4), sm(5), sm(6), sm(7), sm(8), sm(9), sm(10), sm(11), sm(12), sm(13)]); const alt = i % 2 === 0;
+      sty[aoa.length - 1] = (c, v) => ({ font: F(c === 2 || c === 13 ? { bold: true } : {}), fill: fill(alt ? 'F2F7FC' : 'FFFFFF'), border: B, ...(c >= 5 ? { numFmt: '#,##0.00' } : { alignment: { horizontal: c === 2 ? 'left' : 'center' } }) }); });
+    const tr = ['', 'รวมทุกสาขา', '', ...Array(HS.length - 3).fill('')];
+    for (let c = 3; c < HS.length; c++) tr[c] = { f: `SUM(${colName(c)}4:${colName(c)}${aoa.length})`, v: aoa.slice(3).reduce((a, r) => a + (+r[c] || 0), 0) };
+    aoa.push(tr); sty[aoa.length - 1] = c => c >= 5 ? ST.totN : ST.tot; merges.push({ s: { r: aoa.length - 1, c: 1 }, e: { r: aoa.length - 1, c: 2 } });
+    const ws = mk(aoa, sty, merges, [6, 11, 22, 11, 11, 15, 14, 14, 12, 13, 15, 15, 13, 16]);
+    ws['!rows'] = [{ hpt: 30 }, {}, { hpt: 36 }];
+    XLSX.utils.book_append_sheet(wb, ws, 'สรุปทุกสาขา');
+  }
+  // 2) รวมทุกสาขา (รายคน) — 1 แผ่นงาน
+  { const aoa = [], sty = {}, merges = [];
+    titleRow(aoa, sty, merges, `รายงานสรุปยอด DF + เงินประกันขั้นต่ำ ประจำเดือน ${monTH} — รวมทุกสาขา`, NC);
+    const tots = []; G.forEach(g => { aoa.push(Array(NC).fill('')); tots.push(block(aoa, sty, merges, g).totalRow); });
+    const gt = ['', `รวมทั้งหมด ${G.length} สาขา`, '', '', ...Array(NC - 4).fill('')];
+    sumIdx.forEach(c => gt[c] = { f: tots.map(t => `${colName(c)}${t}`).join('+'), v: G.reduce((a, g) => a + g.rows.reduce((x, r) => x + (docRow(r, 0, '')[c] || 0), 0), 0) });
+    aoa.push(Array(NC).fill('')); aoa.push(gt); sty[aoa.length - 1] = c => sumIdx.includes(c) ? (c === 4 ? { ...ST.tot, fill: fill('1F4E79') } : { ...ST.totN, fill: fill('1F4E79') }) : { ...ST.tot, fill: fill('1F4E79') }; merges.push({ s: { r: aoa.length - 1, c: 1 }, e: { r: aoa.length - 1, c: 3 } });
+    const ws = mk(aoa, sty, merges, W); ws['!rows'] = [{ hpt: 30 }];
+    XLSX.utils.book_append_sheet(wb, ws, 'รวมทุกสาขา (รายคน)');
+  }
+  // 3) แยกแผ่นงานรายสาขา
+  const used = new Set();
+  G.forEach(g => { const aoa = [], sty = {}, merges = [];
+    titleRow(aoa, sty, merges, `รายงานสรุปยอด DF + เงินประกันขั้นต่ำ ประจำเดือน ${monTH}`, NC);
+    block(aoa, sty, merges, g);
+    const ws = mk(aoa, sty, merges, W); ws['!rows'] = [{ hpt: 30 }, { hpt: 20 }, { hpt: 36 }];
+    let nm = (g.code ? g.code + ' ' : '') + g.b; nm = nm.replace(/[\\/?*\[\]:]/g, ' ').slice(0, 31); while (used.has(nm)) nm = nm.slice(0, 28) + '_' + used.size; used.add(nm);
+    XLSX.utils.book_append_sheet(wb, ws, nm);
+  });
+  XLSX.writeFile(wb, `DF_สรุปรายสาขา_${state.period}.xlsx`);
+  toast(`Export Excel ${G.length} สาขา เรียบร้อย`, 'sheet');
+}
+
+/* ---------- PDF Pay Slip รายคน (1 หน้า A4) ---------- */
+const LIBS = { jspdf: 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js', h2c: 'https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js', zip: 'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js' };
+function loadLib(u) {
+  return new Promise((res, rej) => {
+    const ex = document.querySelector(`script[src="${u}"]`); if (ex && ex.dataset.ok) return res();
+    const sc = ex || document.createElement('script'); sc.src = u;
+    sc.onload = () => { sc.dataset.ok = '1'; res(); }; sc.onerror = () => rej(new Error('โหลดไลบรารีไม่สำเร็จ ตรวจสอบอินเทอร์เน็ต'));
+    if (!ex) document.head.appendChild(sc);
+  });
+}
+const safeFile = t => String(t).replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim();
+async function slipPDF(r, idx) {
+  const host = document.createElement('div');
+  host.style.cssText = 'position:fixed;left:-12000px;top:0;width:210mm;background:#fff;z-index:-1';
+  host.innerHTML = slipHTML(r, idx); document.body.appendChild(host);
+  try {
+    const el = host.querySelector('.slip'); el.style.boxShadow = 'none'; el.style.margin = '0';
+    // วงกลมเลขหัวข้อ → SVG (html2canvas วาดตัวเลขในวงกลมเยื้อง)
+    el.querySelectorAll('h5 i').forEach(i => { i.outerHTML = `<svg width="17" height="17" viewBox="0 0 17 17" style="flex:none"><circle cx="8.5" cy="8.5" r="8.5" fill="#003366"/><text x="8.5" y="12.2" font-size="10" font-weight="600" text-anchor="middle" fill="#fff" font-family="Arial, sans-serif">${esc(i.textContent)}</text></svg>`; });
+    const cv = await html2canvas(el, { scale: 2, backgroundColor: '#ffffff', useCORS: true, logging: false });
+    const pdf = new jspdf.jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait' });
+    let w = 210, h = cv.height * 210 / cv.width; if (h > 297) { w = w * 297 / h; h = 297; }
+    pdf.addImage(cv.toDataURL('image/jpeg', 0.92), 'JPEG', (210 - w) / 2, 0, w, h);
+    pdf.setProperties({ title: `DF Pay Slip ${r.name} ${periodShort(state.period)}` });
+    return pdf.output('blob');
+  } finally { host.remove(); }
+}
+function saveBlob(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500); }
+async function downloadPDFs(keys) {
+  const list = keys.map(k => RESULTS.find(r => r.key === k)).filter(Boolean).sort((a, b) => brOf(a).localeCompare(brOf(b), 'th') || a.name.localeCompare(b.name, 'th'));
+  if (!list.length) return;
+  await Promise.all([loadLib(LIBS.jspdf), loadLib(LIBS.h2c), ...(list.length > 1 ? [loadLib(LIBS.zip)] : [])]);
+  if (document.fonts?.ready) await document.fonts.ready;
+  const fname = r => safeFile(`${r.code ? r.code + '_' : ''}${r.name}_${state.period}.pdf`);
+  if (list.length === 1) { saveBlob(await slipPDF(list[0], slipIndex(list[0].key)), fname(list[0])); toast('ดาวน์โหลด PDF แล้ว', 'file-down'); return; }
+  const zip = new JSZip(), prog = $('#modal .m-foot .btn-primary');
+  for (const [i, r] of list.entries()) {
+    if (prog) prog.innerHTML = `<span class="spin"></span>กำลังสร้าง PDF ${i + 1}/${list.length}`;
+    zip.folder(safeFile(brOf(r))).file(fname(r), await slipPDF(r, slipIndex(r.key)));
+  }
+  saveBlob(await zip.generateAsync({ type: 'blob' }), `DF_PaySlip_${state.period}.zip`);
+  toast(`ดาวน์โหลด PDF ${list.length} ไฟล์ (ZIP แยกโฟลเดอร์ตามสาขา)`, 'file-down');
+}
+
+/* =========================================================================
    PAY SLIP
    ========================================================================= */
 function slipHTML(r, idx) {
@@ -2042,7 +2290,7 @@ function slipHTML(r, idx) {
     <div class="info">
       <div><span>ประจำงวดบัญชี</span><b>${periodTH(state.period)}</b></div><div><span>ชื่อทันตแพทย์</span><b>${esc(r.name)}</b></div>
       <div><span>ประเภทสัญญา</span>${typeFull(r)}</div><div><span>รหัสทันตแพทย์</span>${esc(r.code || '—')}</div>
-      <div><span>คลินิกสาขาหลัก</span>${esc(r.branch || '—')}</div><div><span>บัญชีโอนเงินสุทธิ</span>ธนาคาร ...............................</div>
+      <div><span>คลินิกสาขาหลัก</span>${esc(r.branch || '—')}</div><div><span>บัญชีโอนเงินสุทธิ</span>${r.p?.bank || r.p?.acct ? `<b>${esc(r.p.bank || '')}</b> ${esc(r.p.acct || '')}` : 'ธนาคาร ...............................'}</div>
     </div>
     <h5><i>1</i>สรุปวันเข้าเวรและสถิติการปฏิบัติงาน</h5>
     <div class="stats"><div><span>วันเข้างานจริง</span><b>${r.days} วัน</b></div><div><span>วันเกิดรายได้ DF</span><b>${r.dfDays} วัน</b></div><div><span>วันประกัน (ไม่มีรายได้)</span><b>${gDays} วัน</b></div><div><span>${r.type === 3 && !r.opDaily ? 'ฐานการันตี' : 'ระดับ Tier'}</span><b>${r.type === 3 && !r.opDaily ? `${r.sched} วัน (${Math.round(r.ratio * 100)}%)` : `${r.tierLabel} · +${r.topPct}%`}</b></div></div>
@@ -2076,7 +2324,7 @@ function openSlip(key) {
   const r = RESULTS.find(x => x.key === key); if (!r) return;
   openModal(`${mHead('DF Pay Slip', esc(r.name) + ' · ' + periodShort(state.period), '<i data-lucide="file-text" style="width:19px;height:19px"></i>')}
     <div class="m-body" style="padding:0"><div class="slip-preview" id="slipPv">${slipHTML(r, slipIndex(key))}</div></div>
-    <div class="m-foot"><span class="muted" style="margin-right:auto;font-size:12px">เลือก “บันทึกเป็น PDF” ในหน้าพิมพ์เพื่อเก็บไฟล์</span><button class="btn btn-ghost" onclick="openBreakdown('${esc(key)}')"><i data-lucide="arrow-left"></i>Breakdown</button><button class="btn btn-primary" onclick="printKeys(['${esc(key)}'])"><i data-lucide="printer"></i>พิมพ์ / บันทึก PDF</button></div>`);
+    <div class="m-foot"><button class="btn btn-ghost" style="margin-right:auto" onclick="guard(this,()=>downloadPDFs(['${esc(key)}']))"><i data-lucide="file-down"></i>ดาวน์โหลด PDF</button><button class="btn btn-ghost" onclick="openBreakdown('${esc(key)}')"><i data-lucide="arrow-left"></i>Breakdown</button><button class="btn btn-primary" onclick="printKeys(['${esc(key)}'])"><i data-lucide="printer"></i>พิมพ์ / บันทึก PDF</button></div>`);
   fitSlip();
 }
 function fitSlip() {
