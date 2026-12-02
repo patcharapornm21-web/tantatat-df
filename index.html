@@ -738,6 +738,9 @@ const TYPE_FULL = {1:'ทันตแพทย์ทั่วไป (Tier 1–3)
 const GROUPS = { general: { t: 'หมอทั่วไป', c: 'b-info', i: 'stethoscope', types: [1, 2, 4] }, operating: { t: 'หมอผู้ดำเนินการ', c: 'b-g', i: 'badge-check', types: [3] }, rdm: { t: 'RDM', c: 'b-red', i: 'lock', types: [5] } };
 const PGA = () => +state.settings.partialGuar || 1200; // ประกันพิเศษรายวัน (บาท)
 const pgaTxt = () => `ประกัน ${fmt0(PGA())}`;
+/** แบบยื่นภาษีหัก ณ ที่จ่าย: RDM จ่ายให้บริษัท (นิติบุคคล) → ภ.ง.ด.53 · แพทย์บุคคลธรรมดา → ภ.ง.ด.3 ม.40(6) */
+const pndOf = r => r.type === 5 ? 'ภ.ง.ด.53' : 'ภ.ง.ด.3 ม.40(6)';
+const payCoOf = r => r.type === 5 ? { name: (r.p?.coName || '').trim(), tax: (r.p?.coTax || '').trim(), addr: (r.p?.coAddr || '').trim() } : null;
 const typeFull = r => r.type === 3 ? (r.opDaily ? `ทันตแพทย์ผู้ดำเนินการสาขา (ประกันรายวัน ${fmt0(r.opRate)} บาท)` : TYPE_FULL[3])
   : (r.type === 1 || r.type === 2) && r.scheme === 'daily' ? `ทันตแพทย์ทั่วไป (ประกันรายวัน ${fmt0(r.opRate)} บาท)`
   : (r.type === 1 || r.type === 2) ? (r.scheme === 'plus' ? `ทันตแพทย์ทั่วไป ประกัน +10%${r.type === 1 ? ' (ตามสูตรสาขา)' : ''}` : TYPE_FULL[1]) : TYPE_FULL[r.type];
@@ -1101,6 +1104,7 @@ function compute() {
     if (type === 3 && ratio < 1) alerts.push({ c: 'b-gray', i: 'percent', t: `Prorate ${days}/${sched} วัน`, k: 'pro', soft: true });
     if (source === 'manual' || dfOverridden) alerts.push({ c: 'b-gray', i: 'pencil', t: 'แก้ไขด้วยมือ', k: 'man', soft: true });
     if (p.note) alerts.push({ c: 'b-gray', i: 'sticky-note', t: p.note, k: 'note', soft: true });
+    if (type === 5 && !(p.coName || '').trim()) alerts.push({ c: 'b-red', i: 'building', t: 'RDM: ยังไม่ระบุชื่อบริษัทผู้รับเงิน (ภ.ง.ด.53)', k: 'noco' });
     if (part) alerts.push({ c: 'b-gray', i: 'split', t: `คิดแยกสาขา (ทำ ${part.n} สาขา)`, k: 'part', soft: true });
     let si = state.signInfo && state.signInfo[d.key];
     if (si && part) si = si.filter(x => canonBranch(x.branch) === canonBranch(part.branch));
@@ -1202,7 +1206,7 @@ function renderSummary() {
   $('#sGs').textContent = `${gw} ท่านได้รับตาม Guarantee · HQ ชดเชย ${fmt(sum('hqTop'))}`;
   $('#sEs').textContent = `รวม Top-up ${fmt(sum('topAmt'))} · ${dw} ท่าน DF ชนะ`;
   $('#sFs').textContent = `ยอดโอนสุทธิ ${fmt(sum('net'))} บาท`;
-  $('#sWs').textContent = `ภ.ง.ด.3 · ${R.length} ราย`;
+  { const n53 = R.filter(r => r.type === 5).length; $('#sWs').textContent = `ภ.ง.ด.3 · ${R.length - n53} ราย${n53 ? ` · ภ.ง.ด.53 · ${n53} ราย` : ''}`; }
   $('#periodLabel').textContent = `สรุปทั้งคลินิก · งวด ${periodShort(state.period)}`;
   const alertN = R.filter(r => r.hardAlerts).length;
   $('#chips').innerHTML = `<span class="chip"><i data-lucide="users"></i>แพทย์ <b>${R.length}</b></span>
@@ -1319,7 +1323,7 @@ function openBreakdown(key) {
       ${S.feeDeduct ? `<div class="calc-row"><div>5. หักค่าธรรมเนียมบัตร <div class="f">ใช้เมื่อ DF ชนะ Guarantee</div></div><b class="num">-${fmt(r.fee)}</b></div>` : ''}`}
       <div class="calc-row hl"><div>Final DF ก่อนหักภาษี <div class="f">MAX(${fmt(r.G)}, ${fmt(r.netEarned)}) → ${r.winner === 'g' ? 'Guarantee' : 'Earned DF'}${r.hqTop ? ` · HQ ชดเชย ${fmt(r.hqTop)}` : ''}</div></div><b class="num">${fmt(r.final)}</b></div>
       ${r.vatInc ? `<div class="calc-row"><div>ฐานก่อน VAT <div class="f">Final ÷ 1.07 (VAT 7% = ${fmt(r.final - r.whtBase)})</div></div><b class="num">${fmt(r.whtBase)}</b></div>` : ''}
-      <div class="calc-row"><div>หัก ณ ที่จ่าย ${r.whtPct}% <div class="f">ภ.ง.ด.3 ตาม ม.40(6)${r.vatInc ? ' · คำนวณจากฐานก่อน VAT' : ''}</div></div><b class="num">-${fmt(r.wht)}</b></div>
+      <div class="calc-row"><div>หัก ณ ที่จ่าย ${r.whtPct}% <div class="f">${r.type === 5 ? `ภ.ง.ด.53 · ${esc(payCoOf(r).name || 'ยังไม่ระบุชื่อบริษัท')}` : 'ภ.ง.ด.3 ตาม ม.40(6)'}${r.vatInc ? ' · คำนวณจากฐานก่อน VAT' : ''}</div></div><b class="num">-${fmt(r.wht)}</b></div>
       <div class="calc-row total"><div>ยอดจ่ายสุทธิ (Net Pay)</div><b class="num">${fmt(r.net)}</b></div>
     </div>`;
 
@@ -1335,7 +1339,10 @@ function openBreakdown(key) {
       ${r.opDaily ? '' : `<div class="field"><label>วันทำงานเต็มเดือน (เฉพาะท่านนี้)</label><input class="input num" type="number" value="${p.schedDays ?? ''}" placeholder="ตามงวด (${r.sched})" onchange="updP('${esc(key)}','schedDays',this.value===''?null:+this.value)"></div>`}` : ''}
       ${r.type === 5 ? `
       <div class="field"><label>ยอดการันตีตามสัญญา RDM (บาท/เดือน)</label><input class="input num" type="number" value="${p.rdmGuarantee ?? S.rdmGuarantee}" onchange="updP('${esc(key)}','rdmGuarantee',+this.value)"></div>
-      <div class="field"><label class="tgl" style="margin-top:22px"><span>จดทะเบียน VAT (ยอดรวม VAT แล้ว)</span><input type="checkbox" ${p.vat ? 'checked' : ''} onchange="updP('${esc(key)}','vat',this.checked)"><span class="sw"></span></label></div>` : ''}
+      <div class="field"><label class="tgl" style="margin-top:22px"><span>จดทะเบียน VAT (ยอดรวม VAT แล้ว)</span><input type="checkbox" ${p.vat ? 'checked' : ''} onchange="updP('${esc(key)}','vat',this.checked)"><span class="sw"></span></label></div>
+      <div class="field" style="grid-column:1/-1"><label>ชื่อบริษัทผู้รับเงิน (ยื่น ภ.ง.ด.53) *</label><input class="input" value="${esc(p.coName || '')}" placeholder="เช่น บริษัท ภากร เดนทัล จำกัด" onchange="updP('${esc(key)}','coName',this.value.trim())"></div>
+      <div class="field"><label>เลขประจำตัวผู้เสียภาษีของบริษัท</label><input class="input num" maxlength="17" value="${esc(p.coTax || '')}" placeholder="0-0000-00000-00-0" onchange="updP('${esc(key)}','coTax',this.value.trim())"></div>
+      <div class="field"><label>ที่อยู่บริษัท (สำหรับหนังสือรับรองหัก ณ ที่จ่าย)</label><input class="input" value="${esc(p.coAddr || '')}" onchange="updP('${esc(key)}','coAddr',this.value.trim())"></div>` : ''}
       <div class="field"><label>อัตราหัก ณ ที่จ่าย (%)</label><input class="input num" type="number" step="0.01" value="${r.whtPct}" onchange="updP('${esc(key)}','wht',this.value===''?'':+this.value)"></div>
       <div class="field"><label>แก้จำนวนวันเข้างาน</label><input class="input num" type="number" value="${p.overrideDays ?? ''}" placeholder="อัตโนมัติ (${r.source === 'manual' ? '—' : r.days})" onchange="updP('${esc(key)}','overrideDays',this.value===''?null:+this.value)"></div>
       <div class="field"><label>แก้ยอด Earned DF</label><input class="input num" type="number" value="${p.overrideDF ?? ''}" placeholder="อัตโนมัติ (${fmt(r.earnedRaw)})" onchange="updP('${esc(key)}','overrideDF',this.value===''?null:+this.value)"></div>
@@ -2094,7 +2101,7 @@ function renderExport() {
       <div style="border:1px solid var(--line);border-radius:14px;overflow:auto;max-height:52vh"><table class="daily"><thead><tr><th>ทันตแพทย์</th><th>สาขา</th><th style="width:170px">ธนาคาร</th><th style="width:200px">เลขบัญชี</th></tr></thead><tbody>
       ${rows.map(({ k, r, b }) => { const p = state.doctors[k] || {}; return `<tr><td><b style="font-weight:500">${esc(r.name)}</b>${r.code ? ` <span class="muted" style="font-size:11px">${esc(r.code)}</span>` : ''}</td><td class="muted" style="font-size:12px">${esc(b)}</td>
         <td><input class="input" style="height:34px" list="bankList" value="${esc(p.bank || '')}" placeholder="TTB" onchange="setBank('${esc(k)}','bank',this.value)"></td>
-        <td><input class="input num" style="height:34px" value="${esc(p.acct || '')}" placeholder="เลขบัญชี" onchange="setBank('${esc(k)}','acct',this.value)"></td></tr>`; }).join('')}
+        <td><input class="input num" style="height:34px" value="${esc(p.acct || '')}" placeholder="เลขบัญชี" onchange="setBank('${esc(k)}','acct',this.value)"></td></tr>${r.type === 5 ? `<tr><td colspan="2" style="text-align:right;font-size:12px;color:var(--red-ink)">RDM · ยื่น ภ.ง.ด.53 ในนามบริษัท</td><td colspan="2"><div class="flex gap-2"><input class="input" style="height:34px;flex:2" value="${esc(p.coName || '')}" placeholder="ชื่อบริษัทผู้รับเงิน *" onchange="setBank('${esc(k)}','coName',this.value)"><input class="input num" style="height:34px;flex:1" value="${esc(p.coTax || '')}" placeholder="เลขผู้เสียภาษี" onchange="setBank('${esc(k)}','coTax',this.value)"></div></td></tr>` : ''}`; }).join('')}
       </tbody></table></div>`;
   } else body = `<div class="flex items-center gap-3 mb-2"><b style="font-size:13px">เลือกสาขา / แพทย์</b><span class="muted" style="font-size:12px;flex:1">คลิกชื่อสาขาเพื่อเลือกรายคน</span>
       <button class="btn btn-text btn-sm" onclick="RESULTS.forEach(r=>EXP.sel.keys.add(r.key));renderExport()">เลือกทั้งหมด</button><button class="btn btn-text btn-sm" onclick="EXP.sel.keys.clear();renderExport()">ไม่เลือก</button></div>
@@ -2140,8 +2147,8 @@ function exportBranchExcel(Gin, perIn, fileName) {
   const S = state.settings, period = perIn || state.period;
   const G = Gin || expGroups().map(g => ({ ...g, rows: g.rows.filter(r => EXP.sel.keys.has(r.key)) })).filter(g => g.rows.length);
   const [y, m] = period.split('-').map(Number), monTH = `${TH_MONTHS[m - 1]} ${y + 543}`;
-  const H = ['ลำดับ', 'สาขา', 'ทันตแพทย์', 'รหัสแพทย์', 'วันทำงาน', 'DF ที่ทำได้จริง', 'การันตีขั้นต่ำ\n(รายวัน)', 'การันตี\nรายเดือน', 'Top-up', 'หักค่าธรรมเนียม\nบัตร', 'รายได้รวม\nก่อนหักภาษี', 'ส่วนต่างประกัน\n(HQ จ่ายเพิ่ม)', 'ภาษีหัก 3%\n(มาตรา 40(6))', 'ยอดรับสุทธิ\n(ยอดโอน)', 'ธนาคาร', 'เลขบัญชี'].map(h => h.replace(/\\n/g, '\n'));
-  const NC = H.length, W = [6, 13, 28, 11, 9, 15, 14, 14, 12, 13, 15, 15, 13, 15, 11, 16];
+  const H = ['ลำดับ', 'สาขา', 'ทันตแพทย์', 'รหัสแพทย์', 'วันทำงาน', 'DF ที่ทำได้จริง', 'การันตีขั้นต่ำ\n(รายวัน)', 'การันตี\nรายเดือน', 'Top-up', 'หักค่าธรรมเนียม\nบัตร', 'รายได้รวม\nก่อนหักภาษี', 'ส่วนต่างประกัน\n(HQ จ่ายเพิ่ม)', 'ภาษีหัก 3%\n(มาตรา 40(6))', 'ยอดรับสุทธิ\n(ยอดโอน)', 'ธนาคาร', 'เลขบัญชี', 'แบบยื่นภาษี', 'ผู้รับเงิน (บริษัท)'].map(h => h.replace(/\\n/g, '\n'));
+  const NC = H.length, W = [6, 13, 28, 11, 9, 15, 14, 14, 12, 13, 15, 15, 13, 15, 11, 16, 12, 28];
   const B = XS.border, F = (o = {}) => XS.font(o), fill = c => ({ fgColor: { rgb: c } });
   const ST = {
     title: { font: F({ sz: 14, bold: true, color: { rgb: 'FFFFFF' } }), fill: fill('1F4E79'), alignment: { horizontal: 'center', vertical: 'center' } },
@@ -2165,7 +2172,7 @@ function exportBranchExcel(Gin, perIn, fileName) {
   };
   const docRow = (r, i, b) => {
     const p = r.p || {}, monthly = r.type === 5 || (r.type === 3 && !r.opDaily);
-    return [i + 1, b, r.name, r.code || '', r.days, r.earned, monthly ? 0 : r.G, monthly ? r.G : 0, r.topAmt, -(r.feeApplied || 0), r.final, r.hqTop, -r.wht, r.net, p.bank || '', p.acct ? String(p.acct) : ''];
+    return [i + 1, b, r.name, r.code || '', r.days, r.earned, monthly ? 0 : r.G, monthly ? r.G : 0, r.topAmt, -(r.feeApplied || 0), r.final, r.hqTop, -r.wht, r.net, p.bank || '', p.acct ? String(p.acct) : '', r.type === 5 ? 'ภ.ง.ด.53' : 'ภ.ง.ด.3', r.type === 5 ? (payCoOf(r).name || 'ยังไม่ระบุ') : ''];
   };
   const sumIdx = [4, 5, 6, 7, 8, 9, 10, 11, 12, 13];
   /** ใส่บล็อกของ 1 สาขาลงในแผ่นงาน (หัวสาขา / หัวตาราง / รายคน / รวม) */
@@ -2277,7 +2284,8 @@ function paidWorkbook(g, period, opts = {}) {
     const lab = { font: font({ color: { rgb: mut } }), fill: fill(sand), border: BL, alignment: { vertical: 'center' } }, val = { font: font({ sz: 11, bold: true }), border: BL, alignment: { vertical: 'center' } };
     [[9, 'ประจำงวดบัญชี', `1 - ${last} ${monTH}`, 'ชื่อทันตแพทย์', r.name],
      [10, 'ประเภทสัญญา', typeFull(r), 'รหัสทันตแพทย์', r.code || '—'],
-     [11, 'คลินิกสาขาหลัก', r.branch || g.b, 'บัญชีโอนเงินสุทธิ', p.bank || p.acct ? `${p.bank || ''} ${p.acct || ''}`.trim() : 'ธนาคาร ...............................']].forEach(([rr, a, b, c, d]) => {
+     [11, 'คลินิกสาขาหลัก', r.branch || g.b, 'บัญชีโอนเงินสุทธิ', p.bank || p.acct ? `${p.bank || ''} ${p.acct || ''}`.trim() : 'ธนาคาร ...............................'],
+     ...(r.type === 5 ? [[12, 'ผู้รับเงิน (ภ.ง.ด.53)', payCoOf(r).name || '— ยังไม่ระบุชื่อบริษัท —', 'เลขผู้เสียภาษีบริษัท', payCoOf(r).tax || '—']] : [])].forEach(([rr, a, b, c, d]) => {
       set(rr, 0, a, lab); mg(rr, 0, rr, 1, lab); set(rr, 2, b, val); mg(rr, 2, rr, 4, val); set(rr, 5, c, lab); set(rr, 6, d, val); mg(rr, 6, rr, 9, val); hgt(rr, 20);
     });
     // ---- 1 สรุปวัน
@@ -2352,7 +2360,7 @@ function paidWorkbook(g, period, opts = {}) {
     line('G', gLabel, gF, typeof gF === 'number' && r.type !== 5 ? 'คำนวณจากจำนวนวัน' : '');
     line('HQ', 'HQ on top = MAX(0, เงินประกัน − Total Earned DF) เมื่อประกันชนะ', { f: `IF(G${L.G}>G${L.NE},MAX(0,G${L.G}-G${L.TE}),0)`, v: r.hqTop }, '', green);
     line('F', 'ฐานจ่ายก่อนภาษี (Final DF) = MAX(เงินประกัน, DF สุทธิ)', { f: `MAX(G${L.G},G${L.NE})`, v: r.final }, r.winner === 'g' ? 'จ่ายตาม Guarantee' : 'จ่ายตาม Earned DF');
-    line('W', `หักภาษี ณ ที่จ่าย ${r.whtPct}% (ภ.ง.ด.3 ม.40(6))${r.vatInc ? ' · ฐานก่อน VAT' : ''}`, { f: r.vatInc ? `-ROUND(G${L.F}/1.07*${wp},2)` : `-ROUND(G${L.F}*${wp},2)`, v: -r.wht }, '', red);
+    line('W', `หักภาษี ณ ที่จ่าย ${r.whtPct}% (${pndOf(r)})${r.vatInc ? ' · ฐานก่อน VAT' : ''}`, { f: r.vatInc ? `-ROUND(G${L.F}/1.07*${wp},2)` : `-ROUND(G${L.F}*${wp},2)`, v: -r.wht }, '', red);
     rr++;
     const netS = { font: font({ sz: 13, bold: true, color: { rgb: 'FFFFFF' } }), fill: fill(blue), alignment: { vertical: 'center' } };
     set(rr, 0, '  ยอดเงินสุทธิที่โอนเข้าบัญชี (NET PAYOUT AMOUNT)', netS); mg(rr, 0, rr, 4, netS);
@@ -2361,9 +2369,9 @@ function paidWorkbook(g, period, opts = {}) {
     // ---- 4 ลายมือชื่อ
     sec(rr, '4  ลายมือชื่อผู้รับเงินและผู้มีอำนาจอนุมัติ'); rr++;
     const sg = { font: font({ bold: true, color: { rgb: blue } }), fill: fill(sand), alignment: { horizontal: 'center' } };
-    set(rr, 0, 'ผู้รับเงิน / ทันตแพทย์', sg); mg(rr, 0, rr, 4, sg); set(rr, 5, 'บัญชีส่วนกลาง HQ', sg); mg(rr, 5, rr, 9, sg); rr += 2;
+    set(rr, 0, r.type === 5 ? 'ผู้รับเงิน / ผู้มีอำนาจลงนามของบริษัท' : 'ผู้รับเงิน / ทันตแพทย์', sg); mg(rr, 0, rr, 4, sg); set(rr, 5, 'บัญชีส่วนกลาง HQ', sg); mg(rr, 5, rr, 9, sg); rr += 2;
     const cc = { font: font({ color: { rgb: mut } }), alignment: { horizontal: 'center' } };
-    [['ลงชื่อ ....................................', 'ลงชื่อ ....................................'], [`( ${r.name} )`, '( .................................... )'], [`วันที่ ....... / ....... / ${y + 543}`, `วันที่ ....... / ....... / ${y + 543}`]].forEach(([a, b], i) => { set(rr, 0, a, cc); mg(rr, 0, rr, 4); set(rr, 5, b, cc); mg(rr, 5, rr, 9); if (!i) hgt(rr, 28); rr++; });
+    [['ลงชื่อ ....................................', 'ลงชื่อ ....................................'], [`( ${r.type === 5 && payCoOf(r).name ? payCoOf(r).name : r.name} )`, '( .................................... )'], [`วันที่ ....... / ....... / ${y + 543}`, `วันที่ ....... / ....... / ${y + 543}`]].forEach(([a, b], i) => { set(rr, 0, a, cc); mg(rr, 0, rr, 4); set(rr, 5, b, cc); mg(rr, 5, rr, 9); if (!i) hgt(rr, 28); rr++; });
     rr++;
     set(rr, 0, 'หมายเหตุ: เอกสารนี้เป็นหลักฐานสรุปค่าตอบแทนเพื่อการเบิกจ่ายและคำนวณภาษี ณ ที่จ่ายตามประมวลรัษฎากร', { font: font({ sz: 8.5, color: { rgb: lite } }) }); mg(rr, 0, rr, 9);
     const ws = X.done([4.3, 10, 12.5, 19, 11.5, 13.5, 11.5, 9, 13.5, 11.5], H);
@@ -2385,7 +2393,7 @@ function paidWorkbook(g, period, opts = {}) {
     const signed = (r.alerts || []).some(a => a.k === 'signed');
     set(row, 0, i + 1, c0);
     set(row, 1, r.name, { font: font({ sz: 11 }), border: BL, alignment: { vertical: 'center' } });
-    set(row, 2, `${GROUPS[groupOfType(r.type)]?.t || ''} · ${r.branch || g.b}`, { ...c0, alignment: { horizontal: 'left', vertical: 'center' } });
+    set(row, 2, `${GROUPS[groupOfType(r.type)]?.t || ''} · ${r.branch || g.b}${r.type === 5 ? ` · ภ.ง.ด.53 ${payCoOf(r).name || '(ยังไม่ระบุบริษัท)'}` : ''}`, { ...c0, alignment: { horizontal: 'left', vertical: 'center' } });
     set(row, 3, r.days, c0);
     set(row, 4, { f: `${sn}!G${d.L.E}`, v: r.earned }, cn);
     set(row, 5, { f: `${sn}!G${d.L.F}`, v: r.final }, cn);
@@ -2637,7 +2645,7 @@ function slipHTML(r, idx) {
       <div class="docno">เอกสารเลขที่<b>${docNo}</b>วันที่พิมพ์: ${thDate(new Date().toISOString().slice(0, 10))}</div></div>
     <div class="s-title"><b>ใบสรุปและแจ้งยอดค่าตอบแทนวิชาชีพทันตแพทย์</b><span>DOCTOR FEE REMUNERATION STATEMENT</span></div>
     <div class="info">
-      <div><span>ประจำงวดบัญชี</span><b>${periodTH(state.period)}</b></div><div><span>ชื่อทันตแพทย์</span><b>${esc(r.name)}</b></div>
+      <div><span>ประจำงวดบัญชี</span><b>${periodTH(state.period)}</b></div><div><span>ชื่อทันตแพทย์</span><b>${esc(r.name)}</b></div>${r.type === 5 ? `<div style="grid-column:1/-1"><span>ผู้รับเงิน (นิติบุคคล)</span><b>${esc(payCoOf(r).name || '— ยังไม่ระบุชื่อบริษัท —')}</b>${payCoOf(r).tax ? ` · เลขผู้เสียภาษี ${esc(payCoOf(r).tax)}` : ''}</div>` : ''}
       <div><span>ประเภทสัญญา</span>${typeFull(r)}</div><div><span>รหัสทันตแพทย์</span>${esc(r.code || '—')}</div>
       <div><span>คลินิกสาขาหลัก</span>${esc(r.branch || '—')}</div><div><span>บัญชีโอนเงินสุทธิ</span>${r.p?.bank || r.p?.acct ? `<b>${esc(r.p.bank || '')}</b> ${esc(r.p.acct || '')}` : 'ธนาคาร ...............................'}</div>
     </div>
@@ -2659,12 +2667,12 @@ function slipHTML(r, idx) {
       ${L('HQ on top = MAX(0, เงินประกัน − DF)', fmt(r.hqTop))}
       ${L('ฐานจ่ายก่อนภาษี (Final DF) = MAX(Guarantee, Total Earned DF)', fmt(r.final), r.winner === 'g' ? 'จ่ายตาม Guarantee' : 'จ่ายตาม Earned DF')}
       ${r.vatInc ? L('ฐานก่อน VAT (ยอดรวม VAT 7%)', fmt(r.whtBase), 'VAT ' + fmt(r.final - r.whtBase)) : ''}
-      ${L(`หักภาษี ณ ที่จ่าย ${r.whtPct}% (ภ.ง.ด.3 ม.40(6))${r.vatInc ? ' จากฐานก่อน VAT' : ''}`, '-' + fmt(r.wht))}
+      ${L(`หักภาษี ณ ที่จ่าย ${r.whtPct}% (${pndOf(r)})${r.vatInc ? ' จากฐานก่อน VAT' : ''}`, '-' + fmt(r.wht))}
       <tr class="net"><td></td><td>ยอดเงินสุทธิที่โอนเข้าบัญชี (NET PAYOUT AMOUNT)</td><td class="r">${fmt(r.net)}</td><td></td></tr>
     </tbody></table>
     ${r.p.note ? `<div style="margin-top:8px;font-size:10.5px"><b>หมายเหตุ:</b> ${esc(r.p.note)}</div>` : ''}
     <h5><i>4</i>ลายมือชื่อผู้รับเงินและผู้มีอำนาจอนุมัติ</h5>
-    <div class="sign"><div><div class="ln"></div>( ${esc(r.name)} )<br><span style="color:#86868B">ผู้รับเงิน / ทันตแพทย์</span></div><div><div class="ln"></div>( .................................... )<br><span style="color:#86868B">บัญชีส่วนกลาง HQ</span></div></div>
+    <div class="sign"><div><div class="ln"></div>( ${esc(r.type === 5 && payCoOf(r).name ? payCoOf(r).name : r.name)} )<br><span style="color:#86868B">${r.type === 5 ? 'ผู้รับเงิน / ผู้มีอำนาจลงนามของบริษัท' : 'ผู้รับเงิน / ทันตแพทย์'}</span></div><div><div class="ln"></div>( .................................... )<br><span style="color:#86868B">บัญชีส่วนกลาง HQ</span></div></div>
     <div class="foot">เอกสารนี้จัดทำโดยระบบ DF Reconcile · ${esc(S.coName)}</div>
   </div>`;
 }
