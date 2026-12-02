@@ -640,6 +640,7 @@
         </label>
         <div class="file-status" id="stDF"><span class="dot"></span><div class="fs-main"><div>ยังไม่มีข้อมูล DF</div><div>ต้องมีอย่างน้อย: ชื่อแพทย์ และยอด DF</div></div></div>
         <div class="links">
+          <button class="btn btn-text btn-sm" onclick="openExport('card')"><i data-lucide="credit-card"></i>ตรวจค่าธรรมเนียมบัตร</button>
           <label class="btn btn-text btn-sm"><i data-lucide="refresh-cw"></i>อัปโหลดไฟล์ใหม่แทนที่<input type="file" hidden accept=".xlsx,.xls,.csv,.txt" multiple onchange="handleFiles(this.files,'df');this.value=''"></label>
           <button class="btn btn-text btn-sm" onclick="openAddDoctor()"><i data-lucide="user-plus"></i>เพิ่มแพทย์ด้วยมือ</button>
           <button class="btn btn-text btn-sm" onclick="downloadTemplate('df')"><i data-lucide="download"></i>เทมเพลต</button>
@@ -750,7 +751,7 @@ const DEFAULT_SETTINGS = {
   top1: 0, top2: 3, top3: 7, top4: 10,
   t2b1: 10, t2b2: 0, t2b3: 0, t2top1: 0, t2top2: 3, t2top3: 10, opRate: 4000, dailyTop: 0,
   rate4: 4000, partialGuar: 1200, rdmGuarantee: 500000, wht: 3, t3Guarantee: 150000, t3Sched: 0, defaultType: 1,
-  feeDeduct: true, feeRate: 3, feeExempt: '', fbConfig: '',
+  feeDeduct: true, feeRate: 3, feeExempt: '', feeMode: 'line', fbConfig: '',
   // สูตรรายสาขา (key = ชื่อสาขา) · plus10 = หมอทั่วไปได้ประกัน +10% · opDaily = ผู้ดำเนินการคิดประกันรายวัน · noFee = ไม่หักค่าธรรมเนียมบัตร
   branchRules: { 'บางแสน': { opDaily: true, noFee: true }, 'ศรีราชา': { opDaily: true, noFee: true } },
   coName: 'บริษัท ทันตะทัตถ์ คลินิก จำกัด', coNameEn: 'TANTATAT CLINIC COMPANY LIMITED',
@@ -940,6 +941,11 @@ function unmergeDoctor(to) {
   Object.keys(state.aliases || {}).forEach(k => { if (state.aliases[k] === to) delete state.aliases[k]; });
   closeModal(); renderAll(); toast('แยกรายชื่อแล้ว');
 }
+/** บรรทัดนี้คิดค่าธรรมเนียมบัตรหรือไม่ · line = เฉพาะบรรทัดที่มียอดบัตร > 0 · receipt = ใบเสร็จใดมีรูดบัตร ทุกบรรทัดของใบนั้น */
+function cardTester(S, rows) {
+  const byRc = S.feeMode === 'receipt' ? new Set(rows.filter(r => (r.cc > 0 || (r.cc == null && r.card)) && r.rc).map(r => r.branch + '|' + r.rc)) : null;
+  return r => r.cc == null ? !!r.card : byRc && r.rc ? byRc.has(r.branch + '|' + r.rc) : r.cc > 0;
+}
 function compute() {
   const S = state.settings, per = state.period;
   const inPer = d => !d || !per || d.startsWith(per);
@@ -953,7 +959,8 @@ function compute() {
   const unrostered = a => a.amount > 0 && a.branches.length > 0 && a.branches.every(b => !rosterBranches.has(b)); // DF จากสาขาที่ไม่มีตารางเวร
   const feeRate = (+S.feeRate || 0) / 100;
   // ค่าธรรมเนียมบัตร: ใบเสร็จที่มีการรูดบัตร → DF ทั้งใบ × 3% (ยกเว้นสาขาที่ตั้ง “ไม่หักค่าบัตร” ในสูตรรายสาขา) · ถ้าไฟล์มีคอลัมน์ค่าธรรมเนียมจะใช้ค่านั้นแทน
-  const feeOf = r => typeof r.fee === 'number' ? r.fee : (r.card && !ruleOf(r.branch, S).noFee ? (r.amount || 0) * feeRate : 0);
+  const isCard = cardTester(S, state.df);
+  const feeOf = r => typeof r.fee === 'number' ? r.fee : (isCard(r) && !ruleOf(r.branch, S).noFee ? (r.amount || 0) * feeRate : 0);
 
   state.roster.forEach(r => { if (!inPer(r.date)) { outOfPeriod++; return; } bk(r.key, r.name).R.push(r); });
   state.df.forEach(r => { if (!inPer(r.date)) { outOfPeriod++; return; } bk(r.key, r.name).D.push(r); });
@@ -1403,7 +1410,7 @@ function openSettings() {
       ${n('t3Sched', 'วันทำงานเต็มเดือน (ค่าเริ่มต้น)', 1, '0 = นับวัน จ–ศ ของเดือนอัตโนมัติ')}${n('wht', 'หัก ณ ที่จ่ายเริ่มต้น (%)', 0.01)}
       <div class="field"><label>ประเภทเริ่มต้นของแพทย์ใหม่</label><select class="select" data-s="defaultType">${typeOptions(S.defaultType)}</select></div></div></div>
     <div class="group"><label class="tgl"><div><div style="font-weight:600;font-size:13.5px">หักค่าธรรมเนียมบัตรเครดิต</div><div class="muted" style="font-size:12px">ใบเสร็จที่มีการชำระด้วยบัตร → DF ทั้งใบ × อัตราค่าธรรมเนียม · หักเฉพาะกรณี DF ชนะ Guarantee: Final = MAX(Guarantee, Total Earned DF − ค่าธรรมเนียม)</div></div><input type="checkbox" data-s="feeDeduct" ${S.feeDeduct ? 'checked' : ''}><span class="sw"></span></label>
-      <div class="fgrid mt-3">${n('feeRate', 'อัตราค่าธรรมเนียม (%)', 0.01)}<div class="field"><label>สาขาที่ไม่หักค่าบัตร</label><div class="hint" style="margin-top:8px">ตั้งในตาราง “สูตรรายสาขา” ด้านล่าง</div></div></div></div>
+      <div class="fgrid mt-3">${n('feeRate', 'อัตราค่าธรรมเนียม (%)', 0.01)}<div class="field"><label>วิธีคิดค่าธรรมเนียม</label><select class="select" data-s="feeMode"><option value="line" ${S.feeMode !== 'receipt' ? 'selected' : ''}>รายบรรทัด — เฉพาะบรรทัดที่มียอดบัตร &gt; 0</option><option value="receipt" ${S.feeMode === 'receipt' ? 'selected' : ''}>ทั้งใบเสร็จ — ใบที่มีรูดบัตร คิดทุกบรรทัด</option></select></div><div class="field"><label>สาขาที่ไม่หักค่าบัตร</label><div class="hint" style="margin-top:8px">ตั้งในตาราง “สูตรรายสาขา” ด้านล่าง</div></div></div></div>
     ${branchRulesHTML(S)}
     <div class="group"><h4><i data-lucide="flame"></i>Firebase (พอร์ทัลสาขา)</h4>
       <div class="field"><label>firebaseConfig</label><textarea class="input" data-s="fbConfig" rows="4" placeholder="${FIREBASE_CONFIG ? 'ใช้ค่าที่ฝังไว้ในไฟล์ (FIREBASE_CONFIG)' : '{ apiKey: …, projectId: … }'}">${esc(S.fbConfig || '')}</textarea><div class="hint">${FIREBASE_CONFIG ? 'ไฟล์นี้ฝัง FIREBASE_CONFIG ไว้แล้ว ค่าในช่องนี้จะไม่ถูกใช้' : 'แนะนำให้ฝังใน index.html (FIREBASE_CONFIG) เพื่อให้สาขาใช้ได้ทันที'} · เปลี่ยนแล้วต้องรีโหลดหน้า</div></div></div>
@@ -1487,6 +1494,9 @@ const ROLE_KEYS = {
   fee: ['ค่าธรรมเนียม', 'credit card fee', 'fee'],
   card: ['บัตรเครดิต', 'credit card', 'card'],
   receipt: ['เลขที่ใบเสร็จ', 'ใบเสร็จ', 'receipt', 'invoice'],
+  patient: ['ชื่อคนไข้', 'ชื่อผู้ป่วย', 'คนไข้', 'ผู้ป่วย', 'patient'],
+  item: ['รายการรักษา', 'รายการ', 'หัตถการ', 'treatment', 'item'],
+  paid: ['ชำระ', 'ยอดชำระ', 'paid'],
   status: ['สถานะ', 'status'],
   hours: ['ชั่วโมงจริง', 'จำนวนชั่วโมง', 'ชั่วโมง', 'hours'],
   tin: ['เวลาเข้าจริง', 'เวลาเข้า', 'check in', 'time in'],
@@ -1494,13 +1504,15 @@ const ROLE_KEYS = {
   note: ['หมายเหตุ', 'note', 'remark'],
   days: ['จำนวนวัน', 'วันเข้างาน', 'วันเข้าเวร', 'วันเข้า', 'วันทำงาน', 'operating days', 'days', 'วัน']
 };
-const ROLE_TH = { doctor: 'ชื่อแพทย์', code: 'รหัสแพทย์', date: 'วันที่', branch: 'สาขา', amount: 'ยอด DF', fee: 'ค่าธรรมเนียม (บาท)', days: 'จำนวนวัน',
+const ROLE_TH = { patient: 'ชื่อคนไข้', item: 'รายการรักษา', paid: 'ยอดชำระ', doctor: 'ชื่อแพทย์', code: 'รหัสแพทย์', date: 'วันที่', branch: 'สาขา', amount: 'ยอด DF', fee: 'ค่าธรรมเนียม (บาท)', days: 'จำนวนวัน',
   card: 'ยอดชำระบัตรเครดิต', receipt: 'เลขที่ใบเสร็จ', status: 'สถานะ (ข้ามขาด/ลา)', hours: 'ชั่วโมงจริง', tin: 'เวลาเข้าจริง', tout: 'เวลาออกจริง', note: 'หมายเหตุ' };
 const ROSTER_ROLES = ['doctor', 'code', 'date', 'branch', 'days', 'status', 'hours', 'tin', 'tout', 'note'];
-const DF_ROLES = ['doctor', 'code', 'date', 'branch', 'amount', 'fee', 'card', 'receipt'];
+const DF_ROLES = ['doctor', 'code', 'date', 'branch', 'amount', 'fee', 'card', 'receipt', 'patient', 'item', 'paid'];
 function roleScore(role, h) {
   const s = String(h ?? '').toLowerCase().trim(); if (!s) return 0;
   if ((role === 'doctor' || role === 'code') && /(ผู้ป่วย|คนไข้|patient|hn|ลายเซ็น|signature)/i.test(s)) return 0;
+  if (role === 'paid' && /(บัตร|card|ค้าง|มัดจำ|qr|โอน|เงินสด)/i.test(s)) return 0;
+  if (role === 'item' && /(รหัส|code|เลขที่)/i.test(s)) return 0;
   if (role === 'card' && /(ค่าธรรมเนียม|fee)/i.test(s)) return 0;
   if (role === 'amount' && /(ค่าธรรมเนียม|fee|ภาษี|vat|tax|ส่วนลด|discount|id|รหัส|no\.)/i.test(s)) return 0;
   if (role === 'days' && /(วันที่)/.test(s)) return 0;
@@ -1717,7 +1729,7 @@ function guessTextCol(rows, h, used) {
 }
 function rolesFor() {
   const dr = IMP.meta?.doctor ? 0 : 1;
-  if (IMP.kind === 'df') return [['doctor', 1], ['amount', 1], ['date', 0], ['branch', 0], ['receipt', 0], ['card', 0], ['fee', 0], ['code', 0]];
+  if (IMP.kind === 'df') return [['doctor', 1], ['amount', 1], ['date', 0], ['branch', 0], ['receipt', 0], ['card', 0], ['fee', 0], ['code', 0], ['patient', 0], ['item', 0], ['paid', 0]];
   if (IMP.mode === 'grid') return [['doctor', dr], ['branch', 0], ['code', 0]];
   if (IMP.mode === 'count') return [['doctor', dr], ['days', 1], ['branch', 0], ['code', 0]];
   return [['doctor', dr], ['date', 1], ['branch', 0], ['status', 0], ['hours', 0], ['tin', 0], ['tout', 0], ['note', 0], ['code', 0]];
@@ -1753,7 +1765,11 @@ function extract() {
       const amount = parseNum(cell(r, 'amount')); if (amount == null) { skipped++; continue; }
       const o = { ...base, date: M.date >= 0 ? parseDate(cell(r, 'date')) : null, amount };
       if (M.fee >= 0) o.fee = parseNum(cell(r, 'fee')) || 0;
-      if (CC.length) { o._card = CC.reduce((a, c) => a + Math.abs(parseNum(r[c]) || 0), 0); o._rc = M.receipt >= 0 ? cleanName(cell(r, 'receipt')) : ''; }
+      if (M.receipt >= 0) o.rc = cleanName(cell(r, 'receipt'));
+      if (CC.length) { o.cc = r2(CC.reduce((a, c) => a + Math.abs(parseNum(r[c]) || 0), 0)); o.card = o.cc > 0; }
+      if (M.patient >= 0) o.pt = cleanName(cell(r, 'patient'));
+      if (M.item >= 0) o.tx = cleanName(cell(r, 'item'));
+      if (M.paid >= 0) o.pay = parseNum(cell(r, 'paid')) || 0;
       out.push(o);
     } else if (IMP.mode === 'long') {
       const date = parseDate(cell(r, 'date')); if (!date) { skipped++; continue; }
@@ -1781,10 +1797,7 @@ function extract() {
       if (!any) skipped++;
     }
   }
-  if (IMP.kind === 'df' && CC.length) { // ใบเสร็จใดมีการรูดบัตร (เครื่อง EDC ใดก็ได้) → DF ทุกบรรทัดของใบนั้นเสียค่าธรรมเนียม
-    const cardRc = new Set(out.filter(o => o._card > 0 && o._rc).map(o => o.branch + '|' + o._rc));
-    out.forEach(o => { o.card = o._rc ? cardRc.has(o.branch + '|' + o._rc) : o._card > 0; delete o._card; delete o._rc; });
-  }
+  // บัตรเครดิต: เก็บยอดรูดบัตรรายบรรทัด (cc) · วิธีคิด (รายบรรทัด / ทั้งใบเสร็จ) ตัดสินตอนคำนวณตามค่าตั้ง
   return { out, skipped };
 }
 
@@ -2062,7 +2075,7 @@ function openExport(tab) {
 }
 function renderExport() {
   const G = expGroups(), K = EXP.sel.keys, nSel = RESULTS.filter(r => K.has(r.key)).length;
-  const tabs = [['excel', 'sheet', 'Excel รวมสาขา'], ['pdf', 'file-down', 'PDF Pay Slip'], ['bank', 'landmark', 'ธนาคาร / เลขบัญชี']];
+  const tabs = [['excel', 'sheet', 'Excel รวมสาขา'], ['pdf', 'file-down', 'PDF Pay Slip'], ['card', 'credit-card', 'ตรวจบัตรเครดิต'], ['bank', 'landmark', 'ธนาคาร / เลขบัญชี']];
   const pick = G.map(g => { const on = g.rows.filter(r => K.has(r.key)).length, all = on === g.rows.length;
     return `<div style="border-bottom:1px solid var(--line)">
       <div class="flex items-center gap-3" style="padding:10px 14px">
@@ -2086,9 +2099,10 @@ function renderExport() {
   } else body = `<div class="flex items-center gap-3 mb-2"><b style="font-size:13px">เลือกสาขา / แพทย์</b><span class="muted" style="font-size:12px;flex:1">คลิกชื่อสาขาเพื่อเลือกรายคน</span>
       <button class="btn btn-text btn-sm" onclick="RESULTS.forEach(r=>EXP.sel.keys.add(r.key));renderExport()">เลือกทั้งหมด</button><button class="btn btn-text btn-sm" onclick="EXP.sel.keys.clear();renderExport()">ไม่เลือก</button></div>
     <div style="border:1px solid var(--line);border-radius:14px;overflow:auto;max-height:46vh">${pick}</div>
-    ${EXP.tab === 'excel' ? `<div class="group mt-4" style="background:#F5F9FF;border-color:#DCE8FB;margin-bottom:0;font-size:12.5px"><b>Excel รายสาขา: สรุป + รายคน</b> — ไฟล์ละ 1 สาขา: แผ่นแรก “สรุปรวม” + แผ่นงานของแพทย์แต่ละท่าน (ใบสรุปค่าตอบแทน) <b>พร้อมสูตรคำนวณ</b> แก้ตัวเลขใน Excel แล้วยอดคำนวณใหม่ · เลือกหลายสาขาได้เป็น ZIP<br><b>สรุปรวมทุกสาขา</b> — 1 ไฟล์ หน้าแรกสรุปทุกสาขา + แยกแผ่นรายสาขา (แบบรายงานสรุป DF + เงินประกัน)</div>`
+    ${EXP.tab === 'card' ? cardInfoHTML() : EXP.tab === 'excel' ? `<div class="group mt-4" style="background:#F5F9FF;border-color:#DCE8FB;margin-bottom:0;font-size:12.5px"><b>Excel รายสาขา: สรุป + รายคน</b> — ไฟล์ละ 1 สาขา: แผ่นแรก “สรุปรวม” + แผ่นงานของแพทย์แต่ละท่าน (ใบสรุปค่าตอบแทน) <b>พร้อมสูตรคำนวณ</b> แก้ตัวเลขใน Excel แล้วยอดคำนวณใหม่ · เลือกหลายสาขาได้เป็น ZIP<br><b>สรุปรวมทุกสาขา</b> — 1 ไฟล์ หน้าแรกสรุปทุกสาขา + แยกแผ่นรายสาขา (แบบรายงานสรุป DF + เงินประกัน)</div>`
       : `<div class="group mt-4" style="background:#F5F9FF;border-color:#DCE8FB;margin-bottom:0;font-size:12.5px">ดาวน์โหลด Pay Slip เป็น <b>PDF แยกไฟล์รายคน</b> (1 หน้า A4) รวมใน ZIP แยกโฟลเดอร์ตามสาขา · หรือพิมพ์รวมทีเดียว</div>`}`;
   const foot = EXP.tab === 'excel' ? `<button class="btn btn-text" style="margin-right:auto" onclick="closeModal();exportExcel()">Excel แบบละเอียด (รายวัน)</button><button class="btn btn-ghost" ${nSel ? '' : 'disabled'} onclick="exportBranchExcel()"><i data-lucide="table"></i>สรุปรวมทุกสาขา (1 ไฟล์)</button><button class="btn btn-primary" ${nSel ? '' : 'disabled'} onclick="guard(this,()=>exportPaidExcel())"><i data-lucide="sheet"></i>Excel รายสาขา: สรุป + รายคน (${nSel} ท่าน)</button>`
+    : EXP.tab === 'card' ? `<button class="btn btn-ghost" onclick="closeModal()">ปิด</button><button class="btn btn-primary" ${nSel ? '' : 'disabled'} onclick="guard(this,()=>exportCardRecheck())"><i data-lucide="credit-card"></i>Export ตรวจบัตรเครดิต (Excel)</button>`
     : EXP.tab === 'pdf' ? `<button class="btn btn-ghost" style="margin-right:auto" ${nSel ? '' : 'disabled'} onclick="closeModal();printKeys(RESULTS.filter(r=>EXP.sel.keys.has(r.key)).sort((a,b)=>brOf(a).localeCompare(brOf(b),'th')).map(r=>r.key))"><i data-lucide="printer"></i>พิมพ์รวม</button><button class="btn btn-ghost" onclick="closeModal()">ปิด</button><button class="btn btn-primary" ${nSel ? '' : 'disabled'} onclick="guard(this,()=>downloadPDFs(RESULTS.filter(r=>EXP.sel.keys.has(r.key)).map(r=>r.key)))"><i data-lucide="file-down"></i>ดาวน์โหลด PDF (${nSel} ท่าน)</button>`
     : `<button class="btn btn-primary" onclick="closeModal()">เสร็จ</button>`;
   openModal(`${mHead('Export / ดาวน์โหลด', `งวด ${periodShort(state.period)} · เลือกแล้ว ${nSel} จาก ${RESULTS.length} รายการ`, '<i data-lucide="download" style="width:19px;height:19px"></i>')}
@@ -2394,7 +2408,7 @@ function paidWorkbook(g, period, opts = {}) {
   return wb;
 }
 /** ใส่การตั้งค่าหน้ากระดาษ (A4 · พอดี 1 หน้ากว้าง / ใบรายคนพอดี 1 หน้า) ซ่อนเส้นตาราง และตรึงหัวตารางหน้าสรุป */
-async function finalizeXlsx(wb) {
+async function finalizeXlsx(wb, other = {}) {
   const buf = XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
   const z = await JSZip.loadAsync(buf);
   const files = Object.keys(z.files).filter(f => /^xl\/worksheets\/sheet\d+\.xml$/.test(f));
@@ -2403,9 +2417,13 @@ async function finalizeXlsx(wb) {
     let x = await z.file(f).async('string');
     x = x.replace(/(<worksheet[^>]*>)/, '$1<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>');
     x = x.replace('<sheetView workbookViewId="0"/>', first ? '<sheetView showGridLines="0" workbookViewId="0"><pane ySplit="4" topLeftCell="A5" activePane="bottomLeft" state="frozen"/></sheetView>' : '<sheetView showGridLines="0" workbookViewId="0"/>');
-    x = x.replace(/(<pageMargins[^>]*\/>)/, `$1<pageSetup paperSize="9" orientation="${first ? 'landscape' : 'portrait'}" fitToWidth="1" fitToHeight="${first ? 0 : 1}"/>`);
+    x = x.replace(/(<pageMargins[^>]*\/>)/, `$1<pageSetup paperSize="9" orientation="${first ? 'landscape' : other.orient || 'portrait'}" fitToWidth="1" fitToHeight="${first ? 0 : other.fitH ?? 1}"/>`);
     z.file(f, x);
   }
+  // ให้ Excel คำนวณสูตรใหม่ทั้งหมดทุกครั้งที่เปิดไฟล์
+  let wx = await z.file('xl/workbook.xml').async('string');
+  wx = /<calcPr[^>]*\/>/.test(wx) ? wx.replace(/<calcPr[^>]*\/>/, '<calcPr calcId="191029" fullCalcOnLoad="1"/>') : wx.replace('</workbook>', '<calcPr calcId="191029" fullCalcOnLoad="1"/></workbook>');
+  z.file('xl/workbook.xml', wx);
   return z.generateAsync({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
 }
 async function exportPaidExcel(groups, period, nameOf) {
@@ -2420,6 +2438,130 @@ async function exportPaidExcel(groups, period, nameOf) {
   for (const g of G) zip.file(fn(g), await finalizeXlsx(paidWorkbook(g, period, { idx })));
   saveBlob(await zip.generateAsync({ type: 'blob' }), `DF_รายสาขา_${period}.zip`);
   toast(`Export Excel ${G.length} สาขา (ไฟล์ละสาขา · ZIP)`, 'sheet');
+}
+
+
+/* ---------- ตรวจค่าธรรมเนียมบัตรเครดิต: Excel รายธุรกรรม + กระทบยอดกับยอดจ่าย พร้อมสูตร ---------- */
+function cardRowsByBranch(keys) {
+  const S = state.settings, per = state.period, AL = state.aliases || {};
+  const sel = new Set(RESULTS.filter(r => keys.has(r.key)).map(r => brOf(r)));
+  const docName = {}; RESULTS.forEach(r => docName[r.docKey || r.key] = r.name);
+  const by = {};
+  state.df.filter(r => !r.date || !per || r.date.startsWith(per)).forEach(r => {
+    const b = canonBranch(r.branch) || r.branch || 'ไม่ระบุสาขา'; if (!sel.has(b)) return;
+    const k = AL[r.key] || r.key; (by[b] = by[b] || {}); (by[b][k] = by[b][k] || { name: docName[k] || r.name, rows: [] }).rows.push(r);
+  });
+  return by;
+}
+function cardInfoHTML() {
+  const S = state.settings, has = state.df.some(r => r.cc != null), withTx = state.df.some(r => r.tx || r.pt);
+  return `<div class="group mt-4" style="background:#F5F9FF;border-color:#DCE8FB;margin-bottom:0;font-size:12.5px">
+    <b>Excel ตรวจบัตรเครดิต</b> — หน้าแรก “กระทบยอด” (ค่าธรรมเนียมตามไฟล์ เทียบกับที่ระบบคำนวณ และที่หักจริงในยอดจ่าย) + แผ่นงานรายสาขา แสดงทุกธุรกรรม DF ของแพทย์แต่ละท่าน
+    พร้อมสูตร <code>DF คิดบัตร = IF(บัตรเครดิต&gt;0, DF, 0)</code> และ <code>ค่าธ. = DF คิดบัตร × อัตรา</code> แก้ตัวเลขใน Excel เพื่อ Recheck ได้<br>
+    วิธีคิดตอนนี้: <b>${S.feeMode === 'receipt' ? 'ทั้งใบเสร็จ (ใบที่มีรูดบัตร คิดทุกบรรทัด)' : 'รายบรรทัด (เฉพาะบรรทัดที่มียอดบัตร > 0)'}</b> · อัตรา ${S.feeRate}% · เปลี่ยนได้ที่ตั้งค่าการคำนวณ
+    ${!has ? '<div style="color:var(--red-ink);margin-top:6px">ข้อมูล DF ชุดนี้นำเข้าด้วยเวอร์ชันเก่า (ไม่มียอดบัตรรายบรรทัด) — กรุณาอัปโหลดไฟล์ Dentcloud ใหม่ก่อน</div>' : !withTx ? '<div style="color:var(--yellow-ink);margin-top:6px">ไม่มีชื่อคนไข้ / รายการรักษา — อัปโหลดไฟล์ Dentcloud ใหม่เพื่อให้แสดงครบ</div>' : ''}</div>`;
+}
+async function exportCardRecheck() {
+  const S = state.settings, rate = (+S.feeRate || 0) / 100, receiptMode = S.feeMode === 'receipt';
+  const by = cardRowsByBranch(EXP.sel.keys), branches = Object.keys(by).sort((a, b) => a.localeCompare(b, 'th'));
+  if (!branches.length) { toast('ไม่มีข้อมูล DF ของสาขาที่เลือก', 'info'); return; }
+  const isCard = cardTester(S, state.df);
+  const [y, m] = state.period.split('-').map(Number), monTH = `${TH_MONTHS[m - 1]} ${y + 543}`;
+  const FN = 'TH Sarabun New', ink = '1C2029', mut = '57534E', lite = 'A5ABB8', blue = '3D6FE0', sand = 'F6F4F0', red = 'C81E1E';
+  const font = (o = {}) => ({ name: FN, sz: 11, color: { rgb: ink }, ...o }), fill = c => ({ patternType: 'solid', fgColor: { rgb: c } });
+  const BL = { top: { style: 'thin', color: { rgb: 'E7E5E4' } }, bottom: { style: 'thin', color: { rgb: 'E7E5E4' } }, left: { style: 'thin', color: { rgb: 'E7E5E4' } }, right: { style: 'thin', color: { rgb: 'E7E5E4' } } };
+  const NUM = '#,##0.00';
+  const mk = () => { const ws = {}, merges = []; let R = 0, C = 0;
+    const set = (r, c, v, st) => { let cell = v && typeof v === 'object' && 'f' in v ? { t: 'n', f: v.f, v: v.v ?? 0 } : typeof v === 'number' ? { t: 'n', v } : { t: 's', v: v == null ? '' : String(v) }; if (st) { cell.s = st; if (st.numFmt) cell.z = st.numFmt; } ws[XLSX.utils.encode_cell({ r, c })] = cell; R = Math.max(R, r); C = Math.max(C, c); };
+    const mg = (r1, c1, r2, c2, st) => { merges.push({ s: { r: r1, c: c1 }, e: { r: r2, c: c2 } }); if (st) for (let r = r1; r <= r2; r++) for (let c = c1; c <= c2; c++) if (!ws[XLSX.utils.encode_cell({ r, c })]) set(r, c, '', st); };
+    const done = cols => { ws['!ref'] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: R, c: Math.max(C, cols.length - 1) } }); ws['!merges'] = merges; ws['!cols'] = cols.map(w => ({ wch: w })); return ws; };
+    return { ws, set, mg, done }; };
+  const q = n => `'${String(n).replace(/'/g, "''")}'`;
+  const th = { font: font({ sz: 10, bold: true, color: { rgb: lite } }), fill: fill(sand), border: BL, alignment: { horizontal: 'center', vertical: 'center', wrapText: true } };
+  const c = (o = {}) => ({ font: font(o.f || {}), border: BL, alignment: { horizontal: o.h || 'left', vertical: 'center', wrapText: !!o.w }, ...(o.n ? { numFmt: NUM } : {}), ...(o.fill ? { fill: fill(o.fill) } : {}) });
+  const used = new Set(['กระทบยอด']), sheetName = b => { let n = String(b).replace(/[\\/?*\[\]:]/g, ' ').slice(0, 31), k = n, i = 2; while (used.has(k)) k = n.slice(0, 28) + ' ' + i++; used.add(k); return k; };
+  const recon = []; // { b, sn, name, totRow, dfAll, dfCard, feeSys, key }
+  const sheets = [];
+  branches.forEach(b => {
+    const X = mk(), { set, mg } = X, noFee = !!ruleOf(b, S).noFee, sn = sheetName(b);
+    const t1 = { font: font({ sz: 16, bold: true, color: { rgb: 'FFFFFF' } }), fill: fill(ink) };
+    set(0, 0, `Recheck ค่าธรรมเนียมบัตรเครดิต รายธุรกรรม DF — ${b} — ${monTH}`, t1); mg(0, 0, 0, 11, t1);
+    const t2 = { font: font({ sz: 10.5, color: { rgb: 'FFFFFF' } }), fill: fill(blue) };
+    set(1, 0, receiptMode ? 'ค่าธรรมเนียมคิดทั้งใบเสร็จ: ใบเสร็จใดมีบัตรเครดิต > 0 → DF ทุกบรรทัดของใบนั้น × อัตรา' : 'ค่าธรรมเนียมคิดรายบรรทัด: บรรทัดที่มีบัตรเครดิต > 0 → DF ของบรรทัดนั้น × อัตรา · บรรทัดที่ไม่มีบัตร = 0 (แม้อยู่ใบเสร็จเดียวกัน)', t2); mg(1, 0, 1, 11, t2);
+    const pl = { font: font({ color: { rgb: mut } }), fill: fill(sand), border: BL }, pv = { font: font({ bold: true, color: { rgb: blue } }), border: BL, alignment: { horizontal: 'center' } };
+    set(2, 0, 'อัตราค่าธรรมเนียม', pl); mg(2, 0, 2, 1, pl); set(2, 2, rate, { ...pv, numFmt: '0.00%' });
+    set(2, 3, 'สาขานี้หักค่าบัตร', pl); set(2, 4, noFee ? 'ไม่' : 'ใช่', pv);
+    set(2, 5, 'แก้ค่าในช่องสีฟ้า (อัตรา / ใช่-ไม่) แล้วยอดทั้งแผ่นคำนวณใหม่ · คอลัมน์ L ใช้จดผลตรวจ', { font: font({ sz: 9.5, color: { rgb: lite } }) }); mg(2, 5, 2, 11);
+    let rr = 4; const totRows = [];
+    const docs = Object.entries(by[b]).sort((a, z) => a[1].name.localeCompare(z[1].name, 'th'));
+    docs.forEach(([key, d]) => {
+      const hs = { font: font({ sz: 13, bold: true }), border: { bottom: { style: 'medium', color: { rgb: ink } } } };
+      set(rr, 0, `  ${d.name}`, hs); mg(rr, 0, rr, 11, hs); rr++;
+      ['#', 'วันที่', 'สาขา', 'เลขใบเสร็จ', 'ชื่อคนไข้', 'รายการรักษา', 'DF', 'ยอดชำระ', 'บัตรเครดิต (บรรทัดนี้)', 'DF คิดบัตร', `ค่าธ. ${S.feeRate}%`, 'ตรวจแก้ / หมายเหตุ'].forEach((h, i) => set(rr, i, h, th)); rr++;
+      const r0 = rr; let sDF = 0, sCard = 0, sFee = 0;
+      d.rows.slice().sort((a, z) => (a.date || '').localeCompare(z.date || '') || String(a.rc || '').localeCompare(String(z.rc || ''))).forEach((x, i) => {
+        const R1 = rr + 1, card = isCard(x), cardDF = card ? (x.amount || 0) : 0, fee = typeof x.fee === 'number' ? x.fee : noFee ? 0 : cardDF * rate;
+        sDF += x.amount || 0; sCard += cardDF; sFee += fee;
+        set(rr, 0, i + 1, c({ h: 'center', f: { color: { rgb: mut } } }));
+        set(rr, 1, x.date ? thDate(x.date) : '—', c({ f: { color: { rgb: mut } } }));
+        set(rr, 2, b, c({ f: { color: { rgb: mut } } }));
+        set(rr, 3, x.rc || '', c());
+        set(rr, 4, x.pt || '', c());
+        set(rr, 5, x.tx || '', c());
+        set(rr, 6, x.amount || 0, c({ h: 'right', n: 1, f: { bold: true } }));
+        set(rr, 7, x.pay ?? '', c({ h: 'right', n: 1 }));
+        set(rr, 8, x.cc ?? (x.card ? 1 : 0), c({ h: 'right', n: 1, f: { color: { rgb: (x.cc || 0) > 0 ? blue : mut } }, fill: (x.cc || 0) > 0 ? 'EEF4FF' : undefined }));
+        // DF คิดบัตร: รายบรรทัด = IF(I>0,G,0) · ทั้งใบเสร็จ = IF(มีบรรทัดใดในใบเดียวกันที่บัตร>0, G, 0)
+        set(rr, 9, { f: receiptMode && x.rc ? `IF(COUNTIFS($D:$D,D${R1},$I:$I,">0")>0,G${R1},0)` : `IF(I${R1}>0,G${R1},0)`, v: cardDF }, c({ h: 'right', n: 1 }));
+        set(rr, 10, typeof x.fee === 'number' ? x.fee : { f: `IF($E$3="ไม่",0,J${R1}*$C$3)`, v: fee }, c({ h: 'right', n: 1, f: { color: { rgb: red } } }));
+        set(rr, 11, '', c()); rr++;
+      });
+      const tot = { font: font({ bold: true }), fill: fill(sand), border: BL, alignment: { horizontal: 'right' } };
+      set(rr, 0, `รวม ${d.name}  (${d.rows.length} รายการ)`, tot); mg(rr, 0, rr, 5, tot);
+      set(rr, 6, { f: `SUM(G${r0 + 1}:G${rr})`, v: r2(sDF) }, { ...tot, numFmt: NUM }); set(rr, 7, '', tot); set(rr, 8, '', tot);
+      set(rr, 9, { f: `SUM(J${r0 + 1}:J${rr})`, v: r2(sCard) }, { ...tot, numFmt: NUM }); set(rr, 10, { f: `ROUND(SUM(K${r0 + 1}:K${rr}),2)`, v: r2(sFee) }, { ...tot, numFmt: NUM }); set(rr, 11, '', tot);
+      totRows.push(rr + 1);
+      const res = RESULTS.find(r => (r.docKey || r.key) === key && brOf(r) === b) || RESULTS.find(r => (r.docKey || r.key) === key);
+      recon.push({ b, sn, name: d.name, row: rr + 1, dfAll: r2(sDF), dfCard: r2(sCard), fee: r2(sFee), res, same: res && brOf(res) === b });
+      rr += 2;
+    });
+    const gt = { font: font({ sz: 12, bold: true, color: { rgb: 'FFFFFF' } }), fill: fill(ink), alignment: { horizontal: 'right' } };
+    set(rr, 0, `รวมทั้งหมด ${b}`, gt); mg(rr, 0, rr, 5, gt);
+    [6, 9, 10].forEach(col => set(rr, col, { f: totRows.map(t => `${colName(col)}${t}`).join('+') || '0', v: r2(recon.filter(x => x.b === b).reduce((a, x) => a + (col === 6 ? x.dfAll : col === 9 ? x.dfCard : x.fee), 0)) }, { ...gt, numFmt: NUM }));
+    [7, 8, 11].forEach(col => set(rr, col, '', gt));
+    sheets.push({ sn, ws: X.done([4, 10, 13, 13, 22, 34, 11, 11, 12, 11, 10, 20]) });
+  });
+  // หน้ากระทบยอด
+  const X = mk(), { set, mg } = X;
+  const t1 = { font: font({ sz: 16, bold: true, color: { rgb: 'FFFFFF' } }), fill: fill(ink) };
+  set(0, 0, `กระทบยอดค่าธรรมเนียมบัตรเครดิต — ${monTH}`, t1); mg(0, 0, 0, 10, t1);
+  const t2 = { font: font({ sz: 10.5, color: { rgb: 'FFFFFF' } }), fill: fill(blue) };
+  set(1, 0, `ค่าธรรมเนียมตามไฟล์ = สูตรจากแผ่นงานรายสาขา (แก้ไขได้) · ระบบคำนวณ = ค่าที่ใช้ในการคำนวณ DF · หักจริงในยอดจ่าย = หักเฉพาะกรณี DF ชนะประกัน · ${receiptMode ? 'คิดทั้งใบเสร็จ' : 'คิดรายบรรทัด'} ${S.feeRate}%`, t2); mg(1, 0, 1, 10, t2);
+  ['#', 'สาขา', 'ทันตแพทย์', 'DF รวม', 'DF ที่รูดบัตร', 'ค่าธรรมเนียม (ตามไฟล์)', 'ค่าธรรมเนียม (ระบบคำนวณ)', 'ผลต่าง', 'จ่ายตาม', 'หักจริงในยอดจ่าย', 'หมายเหตุ'].forEach((h, i) => set(3, i, h, th));
+  let rr = 4;
+  recon.forEach((x, i) => {
+    const R1 = rr + 1, sn = q(x.sn), r = x.res;
+    set(rr, 0, i + 1, c({ h: 'center' })); set(rr, 1, x.b, c()); set(rr, 2, x.name, c());
+    set(rr, 3, { f: `${sn}!G${x.row}`, v: x.dfAll }, c({ h: 'right', n: 1 }));
+    set(rr, 4, { f: `${sn}!J${x.row}`, v: x.dfCard }, c({ h: 'right', n: 1 }));
+    set(rr, 5, { f: `${sn}!K${x.row}`, v: x.fee }, c({ h: 'right', n: 1, f: { bold: true } }));
+    set(rr, 6, x.fee, c({ h: 'right', n: 1 }));
+    set(rr, 7, { f: `ROUND(F${R1}-G${R1},2)`, v: 0 }, c({ h: 'right', n: 1, f: { color: { rgb: red } } }));
+    set(rr, 8, r ? (r.winner === 'df' ? 'Earned DF' : 'Guarantee') : '—', c({ h: 'center' }));
+    set(rr, 9, r && r.winner === 'df' && S.feeDeduct ? -x.fee : 0, c({ h: 'right', n: 1, f: { color: { rgb: red } } }));
+    set(rr, 10, !r ? 'ไม่พบในผลคำนวณ' : r.winner !== 'df' ? 'ประกันชนะ — ไม่หักค่าธรรมเนียม' : '', c({ f: { sz: 9.5, color: { rgb: mut } } }));
+    rr++;
+  });
+  const tS = { font: font({ sz: 12, bold: true, color: { rgb: 'FFFFFF' } }), fill: fill(ink), border: BL };
+  set(rr, 0, '', tS); set(rr, 1, `รวม ${recon.length} รายการ`, tS); mg(rr, 1, rr, 2, tS);
+  const rv = [0, 0, 0, x => x.dfAll, x => x.dfCard, x => x.fee, x => x.fee, () => 0, 0, x => x.res && x.res.winner === 'df' && S.feeDeduct ? -x.fee : 0];
+  [3, 4, 5, 6, 7, 9].forEach(col => set(rr, col, { f: `SUM(${colName(col)}5:${colName(col)}${rr})`, v: r2(recon.reduce((a, x) => a + rv[col](x), 0)) }, { ...tS, numFmt: NUM, alignment: { horizontal: 'right' } })); [8, 10].forEach(col => set(rr, col, '', tS));
+  const ws0 = X.done([5, 16, 28, 14, 14, 16, 16, 11, 11, 15, 30]);
+  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws0, 'กระทบยอด');
+  sheets.forEach(x => XLSX.utils.book_append_sheet(wb, x.ws, x.sn));
+  await loadLib(LIBS.zip);
+  saveBlob(await finalizeXlsx(wb, { orient: 'landscape', fitH: 0 }), safeFile(`ตรวจบัตรเครดิต_${branches.length === 1 ? branches[0] + '_' : ''}${state.period}.xlsx`));
+  toast(`Export ตรวจบัตรเครดิต ${branches.length} สาขา · ${recon.length} แพทย์`, 'credit-card');
 }
 
 /* ---------- PDF Pay Slip รายคน (1 หน้า A4) ---------- */
