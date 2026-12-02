@@ -2573,7 +2573,7 @@ async function exportCardRecheck() {
 }
 
 /* ---------- PDF Pay Slip รายคน (1 หน้า A4) ---------- */
-const LIBS = { jspdf: 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js', h2c: 'https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js', zip: 'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js' };
+const LIBS = { pdfmake: 'https://cdnjs.cloudflare.com/ajax/libs/pdfmake/0.2.10/pdfmake.min.js', jspdf: 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js', h2c: 'https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js', zip: 'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js' };
 function loadLib(u) {
   return new Promise((res, rej) => {
     const ex = document.querySelector(`script[src="${u}"]`); if (ex && ex.dataset.ok) return res();
@@ -2583,28 +2583,89 @@ function loadLib(u) {
   });
 }
 const safeFile = t => String(t).replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim();
+/* PDF แบบเวกเตอร์ (ตัวอักษรคมชัดเหมือนสั่งพิมพ์) — ใช้ pdfmake + ฟอนต์ Sarabun · แปลงจากหน้า Pay Slip เดียวกับที่พิมพ์ */
+const PDF_FONTS = {
+  normal: ['https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/sarabun/Sarabun-Regular.ttf', 'https://raw.githubusercontent.com/google/fonts/main/ofl/sarabun/Sarabun-Regular.ttf'],
+  bold: ['https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/sarabun/Sarabun-Bold.ttf', 'https://raw.githubusercontent.com/google/fonts/main/ofl/sarabun/Sarabun-Bold.ttf']
+};
+async function ensurePdfMake() {
+  await loadLib(LIBS.pdfmake);
+  if (window.pdfMake?.fonts?.Sarabun && pdfMake.vfs?.['Sarabun-Bold.ttf']) return;
+  const b64 = buf => { const u = new Uint8Array(buf); let out = ''; for (let i = 0; i < u.length; i += 0x8000) out += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(out); };
+  const get = async urls => { for (const u of urls) { try { const r = await fetch(u); if (r.ok) return b64(await r.arrayBuffer()); } catch (e) {} } throw new Error('โหลดฟอนต์สำหรับ PDF ไม่สำเร็จ ตรวจสอบอินเทอร์เน็ต'); };
+  const [n, bd] = await Promise.all([get(PDF_FONTS.normal), get(PDF_FONTS.bold)]);
+  pdfMake.vfs = { ...(pdfMake.vfs || {}), 'Sarabun-Regular.ttf': n, 'Sarabun-Bold.ttf': bd };
+  pdfMake.fonts = { ...(pdfMake.fonts || {}), Sarabun: { normal: 'Sarabun-Regular.ttf', bold: 'Sarabun-Bold.ttf', italics: 'Sarabun-Regular.ttf', bolditalics: 'Sarabun-Bold.ttf' } };
+}
+/** แปลง Pay Slip (HTML) → docDefinition ของ pdfmake · k = ตัวคูณขนาด (ย่อเมื่อรายการยาว ให้พอดี 1 หน้า) */
+function slipDoc(r, idx, k = 1) {
+  const host = document.createElement('div'); host.innerHTML = slipHTML(r, idx); const el = host.firstElementChild;
+  const T = n => (n?.textContent || '').replace(/\s+/g, ' ').trim();
+  const NAVY = '#003366', MUT = '#86868B', LINE = '#E5E5EA', GRAY = '#F5F5F7', z = v => +(v * k).toFixed(2);
+  const C = [];
+  // หัวเอกสาร
+  const co = [...el.querySelector('.co').children].map(T), dn = el.querySelector('.docno');
+  const dnTxt = [...dn.childNodes].map(T).filter(Boolean);
+  C.push({ columns: [
+    { width: '*', stack: [{ text: co[0], bold: true, fontSize: z(13), color: NAVY }, { text: co[1], fontSize: z(8.5), color: '#555' }, { text: co[2], fontSize: z(7.5), color: '#555', margin: [0, 1, 0, 0] }] },
+    { width: 150, stack: [{ text: dnTxt[0], fontSize: z(8.5), color: '#555', alignment: 'right' }, { text: dnTxt[1], bold: true, fontSize: z(11), color: NAVY, alignment: 'right' }, { text: dnTxt[2] || '', fontSize: z(8.5), color: '#555', alignment: 'right' }] }] });
+  C.push({ canvas: [{ type: 'line', x1: 0, y1: 0, x2: 523, y2: 0, lineWidth: 1.4, lineColor: NAVY }], margin: [0, z(6), 0, z(8)] });
+  const st = el.querySelector('.s-title');
+  C.push({ text: T(st.querySelector('b')), bold: true, fontSize: z(14.5), color: NAVY, alignment: 'center' });
+  C.push({ text: T(st.querySelector('span')), fontSize: z(7.5), color: MUT, alignment: 'center', characterSpacing: 1.6, margin: [0, 0, 0, z(8)] });
+  // ข้อมูลแพทย์
+  const cells = [...el.querySelector('.info').children].map(d => { const sp = d.querySelector('span'); const lab = T(sp); const val = T(d).slice(lab.length).trim(); return { lab, val, full: /grid-column/.test(d.getAttribute('style') || '') }; });
+  const body = []; let row = [];
+  const cell = c => [{ text: c.lab, color: MUT, fontSize: z(9) }, { text: c.val, bold: true, fontSize: z(9.5) }];
+  cells.forEach(c => { if (c.full) { if (row.length) { body.push([...row, '', '']); row = []; } body.push([{ text: c.lab, color: MUT, fontSize: z(9) }, { text: c.val, bold: true, fontSize: z(9.5), colSpan: 3 }, '', '']); return; } row.push(...cell(c)); if (row.length === 4) { body.push(row); row = []; } });
+  if (row.length) body.push([...row, '', '']);
+  C.push({ table: { widths: [78, '*', 82, '*'], body }, layout: { hLineWidth: (i, n) => i === 0 || i === n.table.body.length ? 0.8 : 0, vLineWidth: (i, n) => i === 0 || i === 4 ? 0.8 : 0, hLineColor: () => LINE, vLineColor: () => LINE, paddingLeft: () => 8, paddingRight: () => 6, paddingTop: i => i === 0 ? z(6) : z(1.5), paddingBottom: (i, n) => i === n.table.body.length - 1 ? z(6) : z(1.5) }, margin: [0, 0, 0, z(8)] });
+  // ส่วนที่ 1–4
+  const head = h => ({ columns: [{ width: z(14), table: { widths: [z(8)], body: [[{ text: T(h.querySelector('i')), color: '#fff', bold: true, fontSize: z(7.5), alignment: 'center', fillColor: NAVY }]] }, layout: { hLineWidth: () => 0, vLineWidth: () => 0, paddingLeft: () => 3, paddingRight: () => 3, paddingTop: () => 0.5, paddingBottom: () => 0.5 } },
+    { width: '*', text: T(h).slice(T(h.querySelector('i')).length).trim(), color: NAVY, bold: true, fontSize: z(10.5), margin: [4, -1, 0, 0] }], margin: [0, z(8), 0, z(4)] });
+  const tbl = t => {
+    const ths = [...t.querySelectorAll('thead th')], fin = t.classList.contains('fin');
+    const W = fin ? [16, '*', 82, 105] : ths.map((h, i) => i === 0 ? 14 : i === 3 ? '*' : 'auto');
+    const bodyR = [ths.map(h => ({ text: T(h), bold: true, color: '#fff', fillColor: NAVY, fontSize: z(8.5), alignment: h.classList.contains('r') ? 'right' : 'left' }))];
+    [...t.querySelectorAll('tbody tr')].forEach(tr => {
+      const cls = tr.className, net = /\bnet\b/.test(cls), sub = /\bsub\b/.test(cls), nc = /\bnc\b/.test(cls);
+      const row = [];
+      [...tr.children].forEach(td => {
+        const span = Math.max(1, Math.min(+td.getAttribute('colspan') || 1, ths.length - row.length));
+        row.push({ text: T(td), colSpan: span > 1 ? span : undefined, alignment: td.classList.contains('r') ? 'right' : 'left', fontSize: z(net ? 11.5 : 8.8), bold: net || sub, color: net ? '#fff' : nc ? '#8A5A00' : '#1D1D1F', fillColor: net ? NAVY : sub ? GRAY : nc ? '#FFFBEF' : undefined });
+        for (let i = 1; i < span; i++) row.push('');
+      });
+      while (row.length < ths.length) row.push('');
+      bodyR.push(row.slice(0, ths.length));
+    });
+    return { table: { headerRows: 1, widths: W, body: bodyR }, layout: { hLineWidth: (i, n) => i > 1 && i < n.table.body.length ? 0.5 : 0, vLineWidth: () => 0, hLineColor: () => '#EEEEF0', paddingLeft: () => 4, paddingRight: () => 4, paddingTop: () => z(fin ? 3 : 2), paddingBottom: () => z(fin ? 3 : 2) } };
+  };
+  [...el.children].forEach(n => {
+    if (n.tagName === 'H5') C.push(head(n));
+    else if (n.classList.contains('stats')) C.push({ columns: [...n.children].map(d => ({ table: { widths: ['*'], body: [[{ stack: [{ text: T(d.querySelector('span')), color: MUT, fontSize: z(8) }, { text: T(d.querySelector('b')), bold: true, fontSize: z(11.5) }], fillColor: GRAY }]] }, layout: { hLineWidth: () => 0, vLineWidth: () => 0, paddingLeft: () => 8, paddingTop: () => z(4), paddingBottom: () => z(4) } })), columnGap: 6 });
+    else if (n.tagName === 'TABLE') C.push(tbl(n));
+    else if (n.tagName === 'DIV' && !n.className && T(n)) C.push({ text: T(n), fontSize: z(9), margin: [0, 6, 0, 0] });
+    else if (n.classList.contains('sign')) C.push({ columns: [...n.children].map(d => { const lines = d.innerHTML.split(/<br\s*\/?>/i).map(h => { const x = document.createElement('div'); x.innerHTML = h; return T(x); }).filter(Boolean); return { stack: [{ canvas: [{ type: 'line', x1: 20, y1: 0, x2: 230, y2: 0, lineWidth: 0.6, dash: { length: 1.5 }, lineColor: '#999' }], margin: [0, z(30), 0, 3] }, { text: lines[0] || '', alignment: 'center', fontSize: z(9.5) }, { text: lines[1] || '', alignment: 'center', fontSize: z(8.5), color: MUT }] }; }), columnGap: 20, margin: [0, z(6), 0, 0] });
+    else if (n.classList.contains('foot')) C.push({ text: T(n), alignment: 'center', fontSize: z(7.5), color: MUT, margin: [0, z(14), 0, 0] });
+  });
+  return { pageSize: 'A4', pageMargins: [36, 32, 36, 28], content: C, defaultStyle: { font: 'Sarabun', fontSize: z(9), lineHeight: 1.05 }, info: { title: `DF Pay Slip ${r.name} ${periodShort(state.period)}`, author: state.settings.coName } };
+}
+const pdfBlob = dd => new Promise(res => pdfMake.createPdf(dd).getBlob(res));
 async function slipPDF(r, idx) {
-  const host = document.createElement('div');
-  host.style.cssText = 'position:fixed;left:-12000px;top:0;width:210mm;background:#fff;z-index:-1';
-  host.innerHTML = slipHTML(r, idx); document.body.appendChild(host);
-  try {
-    const el = host.querySelector('.slip'); el.style.boxShadow = 'none'; el.style.margin = '0';
-    // วงกลมเลขหัวข้อ → SVG (html2canvas วาดตัวเลขในวงกลมเยื้อง)
-    el.querySelectorAll('h5 i').forEach(i => { i.outerHTML = `<svg width="17" height="17" viewBox="0 0 17 17" style="flex:none"><circle cx="8.5" cy="8.5" r="8.5" fill="#003366"/><text x="8.5" y="12.2" font-size="10" font-weight="600" text-anchor="middle" fill="#fff" font-family="Arial, sans-serif">${esc(i.textContent)}</text></svg>`; });
-    const cv = await html2canvas(el, { scale: 2, backgroundColor: '#ffffff', useCORS: true, logging: false });
-    const pdf = new jspdf.jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait' });
-    let w = 210, h = cv.height * 210 / cv.width; if (h > 297) { w = w * 297 / h; h = 297; }
-    pdf.addImage(cv.toDataURL('image/jpeg', 0.92), 'JPEG', (210 - w) / 2, 0, w, h);
-    pdf.setProperties({ title: `DF Pay Slip ${r.name} ${periodShort(state.period)}` });
-    return pdf.output('blob');
-  } finally { host.remove(); }
+  // สร้าง PDF แล้วตรวจจำนวนหน้า ถ้าเกิน 1 หน้าให้ย่อขนาดลงจนพอดี
+  let k = 1, blob;
+  for (let it = 0; it < 6; it++) {
+    blob = await pdfBlob(slipDoc(r, idx, k));
+    const pages = ((await blob.text()).match(/\/Type\s*\/Page[^s]/g) || []).length;
+    if (pages <= 1) break; k *= 0.88;
+  }
+  return blob;
 }
 function saveBlob(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500); }
 async function downloadPDFs(keys) {
   const list = keys.map(k => RESULTS.find(r => r.key === k)).filter(Boolean).sort((a, b) => brOf(a).localeCompare(brOf(b), 'th') || a.name.localeCompare(b.name, 'th'));
   if (!list.length) return;
-  await Promise.all([loadLib(LIBS.jspdf), loadLib(LIBS.h2c), ...(list.length > 1 ? [loadLib(LIBS.zip)] : [])]);
-  if (document.fonts?.ready) await document.fonts.ready;
+  await Promise.all([ensurePdfMake(), ...(list.length > 1 ? [loadLib(LIBS.zip)] : [])]);
   const fname = r => safeFile(`${r.code ? r.code + '_' : ''}${r.name}_${state.period}.pdf`);
   if (list.length === 1) { saveBlob(await slipPDF(list[0], slipIndex(list[0].key)), fname(list[0])); toast('ดาวน์โหลด PDF แล้ว', 'file-down'); return; }
   const zip = new JSZip(), prog = $('#modal .m-foot .btn-primary');
