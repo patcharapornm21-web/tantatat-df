@@ -655,7 +655,7 @@
     <!-- Summary -->
     <div class="flex items-end justify-between gap-4 mb-4 flex-wrap">
       <div><div class="eyebrow" id="periodLabel">สรุปทั้งคลินิก</div><h2 class="section-title">ภาพรวมค่าตอบแทน</h2></div>
-      <div class="flex items-center gap-2 flex-wrap"><div class="chips" id="chips"></div><button class="btn btn-navy2 btn-sm" style="height:32px" onclick="publishDF()"><i data-lucide="send"></i>เผยแพร่ยอด DF ให้สาขา</button></div>
+      <div class="flex items-center gap-2 flex-wrap"><div class="chips" id="chips"></div><button class="btn btn-primary btn-sm" style="height:32px" onclick="openExport('excel')"><i data-lucide="sheet"></i>Export Excel รายสาขา</button><button class="btn btn-ghost btn-sm" style="height:32px" onclick="openExport('pdf')"><i data-lucide="file-down"></i>PDF Pay Slip</button><button class="btn btn-navy2 btn-sm" style="height:32px" onclick="publishDF()"><i data-lucide="send"></i>เผยแพร่ยอด DF ให้สาขา</button></div>
     </div>
     <section class="sum-grid mb-9" id="sumGrid">
       <div class="card sum"><div class="lbl"><span class="ico" style="background:#EEF0FF;color:#3A3FB5"><i data-lucide="shield-check"></i></span>ยอดรวม Guarantee</div><div class="val num" id="sG">0</div><div class="sub" id="sGs">&nbsp;</div></div>
@@ -1727,10 +1727,12 @@ function cellText(v) { if (v instanceof Date) return thDate(parseDate(v)); retur
 
 /** คอลัมน์ยอดชำระบัตรเครดิตทุกเครื่อง EDC (เช่น บัตรเครดิต TTB + บัตรเครดิต KTB) */
 function cardCols(header, M) {
-  const cs = new Set(M.card >= 0 ? [M.card] : []);
+  // นับเฉพาะคอลัมน์ “บัตรเครดิต” ทุกเครื่อง EDC (TTB / KTB / KBANK / SCB …) · ไม่นับ QR code / พร้อมเพย์ / โอน / เดบิต / ค่าธรรมเนียม
+  const bad = t => /(qr|คิวอาร์|พร้อมเพย์|promptpay|โอน|transfer|เดบิต|debit|ค่าธรรมเนียม|fee)/i.test(t);
+  const cs = new Set(M.card >= 0 && !bad(String(header?.[M.card] ?? '')) ? [M.card] : []);
   (header || []).forEach((h, c) => {
-    const t = String(h ?? '').trim(); if (!t || /(ค่าธรรมเนียม|fee|เดบิต|debit)/i.test(t)) return;
-    if (/(บัตรเครดิต|credit\s*card|edc|visa|master)/i.test(t) || /^(edc\s*)?(ttb|ktb|kbank|scb|bbl)$/i.test(t)) cs.add(c);
+    const t = String(h ?? '').trim(); if (!t || bad(t)) return;
+    if (/(บัตรเครดิต|credit\s*card|visa|master)/i.test(t)) cs.add(c);
   });
   return [...cs].sort((a, b) => a - b);
 }
@@ -2120,10 +2122,10 @@ async function importBank(file) {
 }
 
 /* ---------- Excel รวมสาขา ---------- */
-function exportBranchExcel() {
-  const S = state.settings, K = EXP.sel.keys;
-  const G = expGroups().map(g => ({ ...g, rows: g.rows.filter(r => K.has(r.key)) })).filter(g => g.rows.length);
-  const [y, m] = state.period.split('-').map(Number), monTH = `${TH_MONTHS[m - 1]} ${y + 543}`;
+function exportBranchExcel(Gin, perIn, fileName) {
+  const S = state.settings, period = perIn || state.period;
+  const G = Gin || expGroups().map(g => ({ ...g, rows: g.rows.filter(r => EXP.sel.keys.has(r.key)) })).filter(g => g.rows.length);
+  const [y, m] = period.split('-').map(Number), monTH = `${TH_MONTHS[m - 1]} ${y + 543}`;
   const H = ['ลำดับ', 'สาขา', 'ทันตแพทย์', 'รหัสแพทย์', 'วันทำงาน', 'DF ที่ทำได้จริง', 'การันตีขั้นต่ำ\n(รายวัน)', 'การันตี\nรายเดือน', 'Top-up', 'หักค่าธรรมเนียม\nบัตร', 'รายได้รวม\nก่อนหักภาษี', 'ส่วนต่างประกัน\n(HQ จ่ายเพิ่ม)', 'ภาษีหัก 3%\n(มาตรา 40(6))', 'ยอดรับสุทธิ\n(ยอดโอน)', 'ธนาคาร', 'เลขบัญชี'].map(h => h.replace(/\\n/g, '\n'));
   const NC = H.length, W = [6, 13, 28, 11, 9, 15, 14, 14, 12, 13, 15, 15, 13, 15, 11, 16];
   const B = XS.border, F = (o = {}) => XS.font(o), fill = c => ({ fgColor: { rgb: c } });
@@ -2211,7 +2213,7 @@ function exportBranchExcel() {
     let nm = (g.code ? g.code + ' ' : '') + g.b; nm = nm.replace(/[\\/?*\[\]:]/g, ' ').slice(0, 31); while (used.has(nm)) nm = nm.slice(0, 28) + '_' + used.size; used.add(nm);
     XLSX.utils.book_append_sheet(wb, ws, nm);
   });
-  XLSX.writeFile(wb, `DF_สรุปรายสาขา_${state.period}.xlsx`);
+  XLSX.writeFile(wb, fileName || `DF_สรุปรายสาขา_${period}.xlsx`);
   toast(`Export Excel ${G.length} สาขา เรียบร้อย`, 'sheet');
 }
 
@@ -3970,11 +3972,18 @@ function ptSetGroup(i, g) {
   PT.data.doctors[i].group = g; ptDirty(); renderPortal();
   toast(g === 'rdm' ? 'ตั้งเป็น RDM แล้ว — สาขาจะส่งเฉพาะวันทำงาน ยอดค่าตอบแทนเป็นความลับ' : `ตั้งเป็น${GROUPS[g].t}แล้ว`, g === 'rdm' ? 'lock' : 'check-circle-2');
 }
+function ptExportExcel() {
+  const D = PT.df; if (!D || !(D.results || []).length) return;
+  const br = ptBranch(), b = canonBranch(br.name) || br.name;
+  const S0 = state.settings; state.settings = { ...S0, ...(D.settings || {}) };
+  try { exportBranchExcel([{ b, code: br.code, rows: [...D.results].sort((x, y) => x.name.localeCompare(y.name, 'th')) }], PT.period, `DF_${br.code}_${b}_${PT.period}.xlsx`); }
+  finally { state.settings = S0; }
+}
 function ptDfSection() {
   const D = PT.df, docs = PT.data.doctors;
   const head = `<div class="flex items-end justify-between gap-4 mb-4 flex-wrap"><div><h2 class="page-title" style="font-size:24px">ค่าตอบแทนแพทย์ (DF) ประจำงวด</h2>
     <p class="page-sub">${D ? `เผยแพร่โดย ${esc(D.publishedBy || 'ฝ่ายบัญชี')} เมื่อ ${fmtDT(tsISO(D.publishedAt))} · แสดงเฉพาะหมอทั่วไปและหมอผู้ดำเนินการ · แพทย์ที่ทำหลายสาขาแสดงยอดรวมทุกสาขา` : 'ฝ่ายบัญชียังไม่ได้เผยแพร่ยอด DF ของงวดนี้'}</p></div>
-    <span class="badge b-red"><i data-lucide="lock"></i>ยอดของแพทย์ RDM เป็นความลับ ไม่แสดงในพอร์ทัล</span></div>`;
+    <div class="flex items-center gap-2 flex-wrap">${D && (D.results || []).length ? `<button class="btn btn-primary btn-sm" onclick="ptExportExcel()"><i data-lucide="sheet"></i>ดาวน์โหลด Excel</button>` : ''}<span class="badge b-red"><i data-lucide="lock"></i>ยอดของแพทย์ RDM เป็นความลับ ไม่แสดงในพอร์ทัล</span></div></div>`;
   if (!D) return head + `<div class="card empty mb-8" style="padding:36px"><div class="em-ico"><i data-lucide="receipt"></i></div><b style="color:var(--ink);font-size:14.5px">รอฝ่ายบัญชีเผยแพร่ยอด DF</b><div class="mt-1">ฝ่ายบัญชีจะเผยแพร่หลังได้รับรายงาน Dentcloud และตรวจสอบตารางเวรแล้ว</div></div>`;
   const res = D.results || [];
   const rdm = Object.entries(D.groups || {}).filter(([, g]) => g === 'rdm').map(([n]) => n);
