@@ -1920,6 +1920,7 @@ async function commitImport() {
   // carry codes into profiles
   out.forEach(o => { const p = profile(o.key, o.name); if (o.code && !p.code) p.code = o.code; });
   closeModal(); renderAll(); renderPeriodBar();
+  if (kind === 'roster') autoPull(true);
   const nCard = kind === 'df' ? out.filter(o => o.card).length : 0;
   toast(`นำเข้า ${fmt0(out.length)} รายการจาก ${imp.fileName} เข้างวด ${periodShort(state.period)}${replaced ? ` · แทนที่ข้อมูลเดิม ${fmt0(replaced)} รายการ` : ''}${nCard ? ` · รูดบัตร ${fmt0(nCard)} รายการ` : ''}${skipped ? ` · ข้าม ${fmt0(skipped)} รายการของเดือนอื่น` : ''}`);
   imp._done?.();
@@ -3141,6 +3142,7 @@ async function loadPeriod(p, keepLocal) {
   PER.lastHash[p] = r.ws ? hashStr(JSON.stringify(wsPack())) : null;
   setSync(r.meta ? 'ok' : ''); renderPeriodBar();
   if (!PER.ro) scheduleSync();
+  if (!state.demo) { startTrackWatch(); autoPull(); }
 }
 async function switchPeriod(np) {
   if (!np) return;
@@ -3360,7 +3362,7 @@ function startTrackWatch() {
   stopTrackWatch(); TRACK.period = state.period; TRACK.err = '';
   TRACK.unsub = FB.db.collection('submissions').where('period', '==', state.period).onSnapshot(qs => {
     setTimeout(() => { if (UI.view === 'entry' && !PT.branchId) renderEntry(); }, 0);
-    TRACK.subs = qs.docs.map(d => ({ id: d.id, ...d.data() })); if (UI.view === 'track') renderTrack(); updateTrackCnt();
+    TRACK.subs = qs.docs.map(d => ({ id: d.id, ...d.data() })); autoPull(); if (UI.view === 'track') renderTrack(); updateTrackCnt();
   }, e => { TRACK.err = fbErr(e); if (UI.view === 'track') renderTrack(); });
 }
 function trackRows() {
@@ -3437,16 +3439,15 @@ async function viewSignFile(id) {
     else { const a = document.createElement('a'); a.href = url; a.download = f.name || 'signed.jpg'; a.click(); }
   } catch (e) { toast(fbErr(e), 'alert-circle'); }
 }
-function pullToCalc() {
-  if (roBlock()) return;
-  const use = (TRACK.subs || []).filter(s => TRACK.includeDraft ? s.status : ['submitted', 'locked'].includes(s.status));
-  if (!use.length) { toast('ยังไม่มีสาขาที่มีข้อมูลในงวดนี้', 'alert-circle'); return; }
-  const roster = [], sign = {}, groups = {};
+/** รวมข้อมูลวันทำงานที่สาขาส่งผ่านพอร์ทัลเข้ากับตารางเวรของงวด — แทนที่เฉพาะสาขาที่มีข้อมูลในพอร์ทัล ไฟล์ที่อัปโหลดของสาขาอื่นยังอยู่ */
+function portalMerge(subs) {
+  const use = (subs || []).filter(s => s.status && Object.values(s.days || {}).some(x => x && Object.keys(x).length));
+  const roster = [], sign = {}, groups = {}, brs = new Set();
   use.forEach(s => {
-    const br = canonBranch(s.branchName || branchName(s.branchId));
+    const br = canonBranch(s.branchName || branchName(s.branchId)); brs.add(br);
     (s.doctors || []).forEach(d => {
       const k = nkey(d.name), days = (s.days || {})[d.name] || {};
-      Object.keys(days).forEach(dd => roster.push({ name: d.name, key: k, code: d.code || '', branch: br, date: `${s.period}-${dd}`, ...(days[dd] && days[dd].g ? { g: days[dd].g, ...(days[dd].ga ? { ga: days[dd].ga } : {}) } : {}) }));
+      Object.keys(days).sort().forEach(dd => roster.push({ name: d.name, key: k, code: d.code || '', branch: br, date: `${s.period}-${dd}`, src: 'portal', ...(days[dd] && days[dd].g ? { g: days[dd].g, ...(days[dd].ga ? { ga: days[dd].ga } : {}) } : {}) }));
       (sign[k] = sign[k] || []).push({ branch: br, signed: signedOf(s, d.name), status: s.status });
       const p = profile(k, d.name); if (d.code && !p.code) p.code = d.code;
       const grp = d.group || 'general';
@@ -3454,9 +3455,29 @@ function pullToCalc() {
       if (!p.typeLocked) { if (grp === 'rdm') p.type = 5; else if (grp === 'operating') p.type = 3; else if ([3, 5].includes(+p.type)) p.type = state.settings.defaultType; }
     });
   });
-  state.roster = roster; state.signInfo = sign; state.portalGroups = groups; state.files.roster = [`พอร์ทัลสาขา · ${use.length} สาขา`];
-  renderAll(); setView('calc');
-  toast(`ดึงตารางเวร ${fmt0(roster.length)} วัน จาก ${use.length} สาขาแล้ว`, 'cloud-download');
+  const keep = (state.roster || []).filter(r => r.src !== 'portal' && !brs.has(canonBranch(r.branch || '')));
+  const files = (state.files.roster || []).filter(x => !/พอร์ทัล/.test(x));
+  if (use.length) files.unshift(`พอร์ทัลสาขา · ${use.length} สาขา`);
+  return { roster: keep.concat(roster), sign, groups, files, n: use.length, days: roster.length };
+}
+/** ดึงอัตโนมัติทุกครั้งที่สาขาบันทึก / ส่งข้อมูล (ฝ่ายบัญชี งวดที่เปิดอยู่) */
+const AUTO = { hash: null };
+function autoPull(force) {
+  if (!accReady() || state.demo || PER.ro || PER.loadedFor !== state.period || TRACK.period !== state.period || !TRACK.subs) return;
+  const m = portalMerge(TRACK.subs);
+  const h = hashStr(JSON.stringify([m.roster, m.sign, m.groups]));
+  const cur = hashStr(JSON.stringify([state.roster, state.signInfo || {}, state.portalGroups || {}]));
+  if (!force && h === cur) return;
+  const had = AUTO.hash != null;
+  state.roster = m.roster; state.signInfo = m.sign; state.portalGroups = m.groups; state.files.roster = m.files;
+  AUTO.hash = h;
+  renderAll(); scheduleSync();
+  if (had || force) toast(`อัปเดตวันทำงานจากพอร์ทัลสาขาอัตโนมัติ · ${m.n} สาขา ${fmt0(m.days)} วัน`, 'cloud-download');
+}
+function pullToCalc() {
+  if (roBlock()) return;
+  if (!(TRACK.subs || []).some(s => s.status)) { toast('ยังไม่มีสาขาที่มีข้อมูลในงวดนี้', 'alert-circle'); return; }
+  autoPull(true); setView('calc');
 }
 
 /* ---------- Accounting: branches & users ---------- */
@@ -4145,7 +4166,7 @@ function renderTrack() {
         <span class="badge ${di.over ? 'b-red' : urgent ? 'b-warn' : 'b-info'}">${di.over ? 'เลยกำหนดแล้ว' : `เหลืออีก ${di.left} วัน`}</span><span class="badge b-ok">ส่งแล้ว ${sent} / ${all.length} สาขา</span></h3>
         <p>กรุณาตรวจสอบความถูกต้องของตารางเวรก่อนล็อกรอบบัญชี เพื่อป้องกันข้อผิดพลาดในการคำนวณส่วนแบ่งแพทย์</p></div>
       <div class="flex items-center gap-3 flex-wrap">
-        <label class="tgl" style="gap:10px;font-size:12.5px;background:#fff;border:1px solid var(--line);border-radius:99px;padding:6px 8px 6px 14px"><span>รวมสาขาที่ยังไม่กดส่ง</span><input type="checkbox" ${TRACK.includeDraft ? 'checked' : ''} onchange="TRACK.includeDraft=this.checked"><span class="sw"></span></label>
+        <span class="chip" style="font-size:12px;background:var(--green-soft,#e7f6ee);color:#15803d;border-radius:99px;padding:6px 12px"><i data-lucide="refresh-cw" style="width:14px;height:14px;vertical-align:-2px"></i> ข้อมูลที่สาขาบันทึก/ส่ง ดึงเข้าคำนวณอัตโนมัติ</span>
         <button class="btn btn-primary" style="height:42px" onclick="pullToCalc()"><i data-lucide="cloud-download"></i>ดึงตารางเวรเข้าระบบคำนวณ</button>
       </div>
     </div>
