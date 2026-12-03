@@ -506,6 +506,8 @@
   .sync i{width:7px;height:7px;border-radius:99px;background:#C7C7CC;display:inline-block}
   .sync.ok i{background:#34C759}.sync.saving i{background:#0071E3;animation:pulse 1s infinite}.sync.err i{background:#FF3B30}.sync.err{color:var(--red-ink)}
   @keyframes pulse{50%{opacity:.3}}
+  select.gsel{font:inherit;font-size:11.5px;border:1px solid var(--line);border-radius:99px;padding:2px 6px;background:#fff;color:var(--ink);cursor:pointer;margin-right:4px}
+  select.gsel.ov{border-color:#F2700F;background:#FFF4EA;color:#B4530B}
   #printArea{display:none}
   #printArea.measure{display:block;position:fixed;left:-10000px;top:0;visibility:hidden;pointer-events:none}
   .slip .fitw{transform-origin:top left}
@@ -1017,7 +1019,9 @@ function compute() {
     const earned = dfOverridden ? +p.overrideDF : earnedRaw;
 
     // Guarantee — สิทธิ์ประกันรายวันจากพอร์ทัลสาขา: ได้ประกัน (ปกติ) · ประกัน 1,200 (h = ยอดตายตัวของวันนั้น) · ไม่ได้ประกัน (n = 0)
-    const gl = (source === 'roster' || source === 'df') ? workDates.map(x => { const g = d.rG.get(x); return g === 'h' ? { k: 'h', a: d.rGA.get(x) || PGA() } : g === 'n' ? { k: 'n' } : { k: 'f' }; }) : [];
+    // สิทธิ์ประกันรายวัน: ฝ่ายบัญชีปรับเองได้ (p.gOv) > ตามที่สาขาระบุในตารางเวร > ได้ประกัน
+    const gOv = p.gOv || {}, gAt = x => gOv[x] != null ? gOv[x] : d.rG.get(x) || 'f';
+    const gl = (source === 'roster' || source === 'df') ? workDates.map(x => { const g = gAt(x); return g === 'h' ? { k: 'h', a: (gOv[x] == null && d.rGA.get(x)) || PGA() } : g === 'n' ? { k: 'n' } : { k: 'f' }; }) : [];
     const gOf = i => gl[i - 1] || { k: 'f' };
     const gHalf = gl.filter(z => z.k === 'h').length, gNone = gl.filter(z => z.k === 'n').length;
     const fixedSum = gl.filter(z => z.k === 'h').reduce((t, z) => t + z.a, 0);
@@ -1060,6 +1064,9 @@ function compute() {
       topPct = days > 0 ? +(plus ? [0, S.t2top1, S.t2top2, S.t2top3] : [0, S.top1, S.top2, S.top3])[t] || 0 : 0;
       tierLabel = `Tier ${t}${plus ? ' · +10%' : ''}`;
     }
+    // ไม่คิดประกัน (เลือกได้รายแพทย์ หรือทั้งสาขาในสูตรรายสาขา) → เงินประกัน = 0 จ่ายตาม DF จริง
+    const noG = type !== 5 && (!!p.noG || !!br.noG);
+    if (noG) { G = 0; perDay = perDay.map(() => 0); tierLabel = (tierLabel ? tierLabel + ' · ' : '') + 'ไม่คิดประกัน'; }
     G = r2(G);
     const feeApplied = S.feeDeduct ? r2(fee) : 0;
     const topAmt = r2((earned - (feeFirst ? feeApplied : 0)) * topPct / 100);
@@ -1085,7 +1092,7 @@ function compute() {
       let status;
       if (rosterLoaded && d.inRoster && rDates.length) status = inR ? (amt > 0 ? 'ok' : 'nocase') : (amt !== 0 && !extraSet.has(dt) ? 'off' : 'ok');
       else status = amt > 0 ? 'ok' : 'nocase';
-      return { date: dt, branch: (inR ? d.rDates.get(dt) : '') || (a ? a.branches.join(', ') : ''), dfBranch: a ? a.branches.join(', ') : '', inRoster: inR, g: d.rG.get(dt) || '', ga: d.rGA.get(dt) || 0, amount: amt, fee: a ? a.fee : 0, idx, gDay: idx && perDay[idx - 1] != null ? perDay[idx - 1] : 0, status };
+      return { date: dt, branch: (inR ? d.rDates.get(dt) : '') || (a ? a.branches.join(', ') : ''), dfBranch: a ? a.branches.join(', ') : '', inRoster: inR, g: (gOv[dt] != null ? (gOv[dt] === 'f' ? '' : gOv[dt]) : d.rG.get(dt)) || '', ga: gOv[dt] != null ? (gOv[dt] === 'h' ? PGA() : 0) : d.rGA.get(dt) || 0, gov: gOv[dt] != null, amount: amt, fee: a ? a.fee : 0, idx, gDay: idx && perDay[idx - 1] != null ? perDay[idx - 1] : 0, status };
     });
 
     // วันเดียวกันหลายสาขา (ตารางเวร หรือ DF) นับเป็น 1 วันเสมอ
@@ -1107,6 +1114,8 @@ function compute() {
     if (source === 'manual' || dfOverridden) alerts.push({ c: 'b-gray', i: 'pencil', t: 'แก้ไขด้วยมือ', k: 'man', soft: true });
     if (p.note) alerts.push({ c: 'b-gray', i: 'sticky-note', t: p.note, k: 'note', soft: true });
     if (type === 5 && !(p.coName || '').trim()) alerts.push({ c: 'b-red', i: 'building', t: 'RDM: ยังไม่ระบุชื่อบริษัทผู้รับเงิน (ภ.ง.ด.53)', k: 'noco' });
+    if (noG) alerts.push({ c: 'b-gray', i: 'shield-off', t: p.noG ? 'ไม่คิดประกัน (ตั้งรายแพทย์)' : `ไม่คิดประกัน (สูตรสาขา${branch})`, k: 'nog', soft: true });
+    { const nOv = Object.keys(gOv).filter(x => workDates.includes(x)).length; if (nOv) alerts.push({ c: 'b-gray', i: 'mouse-pointer-click', t: `ฝ่ายบัญชีปรับสิทธิ์ประกัน ${nOv} วัน`, k: 'gov', soft: true }); }
     if (part) alerts.push({ c: 'b-gray', i: 'split', t: `คิดแยกสาขา (ทำ ${part.n} สาขา)`, k: 'part', soft: true });
     let si = state.signInfo && state.signInfo[d.key];
     if (si && part) si = si.filter(x => canonBranch(x.branch) === canonBranch(part.branch));
@@ -1122,7 +1131,7 @@ function compute() {
       key: part ? `${d.key}@@${part.branch}` : d.key, docKey: d.key, part: !!part, name: p.name || d.name, code: p.code || d.code || '', branch, type, p,
       days, source, earned, earnedRaw, dfOverridden, fee: r2(fee), feeApplied: winner === 'df' ? feeApplied : 0,
       base: r2(base), G, ratio, sched, topPct, topAmt, totalEarned, netEarned, winner, final, hqTop,
-      whtPct, wht, net, tierLabel, daily, gHalf, gNone, fixedSum, scheme, gBonus, opDaily, opRate, feeFirst, dupDays, vatInc, whtBase, group: groupOfType(type), dfNoDate: d.dfNoDate, alerts,
+      whtPct, wht, net, tierLabel, daily, gHalf, gNone, fixedSum, noG, scheme, gBonus, opDaily, opRate, feeFirst, dupDays, vatInc, whtBase, group: groupOfType(type), dfNoDate: d.dfNoDate, alerts,
       hardAlerts: alerts.filter(a => !a.soft).length, noCase, off,
       dfDays: daily.filter(x => x.amount > 0).length, inRoster: d.inRoster, inDF: d.inDF
     });
@@ -1138,7 +1147,7 @@ function compute() {
         const pd = build(d.key, d.name, d.R.filter(inB), d.D.filter(inB));
         if (empty(pd)) return;
         const pk = `${d.key}@@${b}`, pp = state.doctors[pk] || {};
-        calcOne(pd, { ...p0, overrideDays: pp.overrideDays ?? null, overrideDF: pp.overrideDF ?? null, note: pp.note || '', branch: b }, type, { branch: b, n: brs.length });
+        calcOne(pd, { ...p0, overrideDays: pp.overrideDays ?? null, overrideDF: pp.overrideDF ?? null, note: pp.note || '', gOv: pp.gOv || null, branch: b }, type, { branch: b, n: brs.length });
       });
     } else calcOne(d, p0, type, null);
   });
@@ -1294,7 +1303,9 @@ function openBreakdown(key) {
   const gDays = r.daily.filter(x => x.idx && x.amount <= 0).length;
   const gNote = r.gHalf || r.gNone ? ` · ปรับสิทธิ์ประกัน: ${pgaTxt()} ${r.gHalf} วัน (รวม ${fmt0(r.fixedSum || 0)}) · ไม่ได้ประกัน ${r.gNone} วัน` : '';
   const typeFormula = gFormula(r, S) + gNote;
-  const daily = r.daily.length ? `
+  const nOv = Object.keys(p.gOv || {}).length;
+  const daily = r.daily.length ? `${r.type !== 5 && !r.noG && ['roster', 'df'].includes(r.source) ? `<div class="flex items-center gap-2 mb-2 flex-wrap"><span class="muted" style="font-size:12px;flex:1">คลิกช่อง “Guarantee/วัน” เพื่อเลือกว่าวันนั้นได้ประกัน / ${pgaTxt()} / ไม่ได้ประกัน${nOv ? ` · ปรับเองแล้ว ${nOv} วัน` : ''}</span>
+      <button class="btn btn-ghost btn-sm" onclick="setGAll('${esc(key)}','n')"><i data-lucide="shield-off"></i>ไม่ได้ประกันทุกวัน</button><button class="btn btn-ghost btn-sm" onclick="setGAll('${esc(key)}','f')"><i data-lucide="shield-check"></i>ได้ประกันทุกวัน</button>${nOv ? `<button class="btn btn-text btn-sm" onclick="setGAll('${esc(key)}',null)">ใช้ตามสาขา</button>` : ''}</div>` : ''}
     <div style="max-height:340px;overflow:auto;border:1px solid var(--line);border-radius:14px">
     <table class="daily"><thead><tr><th>#</th><th>วันที่</th><th>สาขา</th><th>ตารางเวร</th><th class="r">Earned DF</th><th style="width:90px"></th>${S.feeDeduct ? '<th class="r">ค่าธรรมเนียม</th>' : ''}<th class="r">Guarantee/วัน</th><th>ที่มา</th><th>สถานะ</th></tr></thead><tbody>
     ${r.daily.map(x => `<tr class="${x.status === 'nocase' && x.inRoster ? 'nocase' : x.status === 'off' ? 'off' : ''}">
@@ -1305,7 +1316,7 @@ function openBreakdown(key) {
       <td class="r num">${x.amount ? fmt(x.amount) : '<span class="muted">0.00</span>'}</td>
       <td><div class="bar"><i style="width:${Math.max(0, x.amount) / maxAmt * 100}%"></i></div></td>
       ${S.feeDeduct ? `<td class="r num muted">${fmt(x.fee)}</td>` : ''}
-      <td class="r num">${x.idx ? fmt(x.gDay) : '<span class="muted">—</span>'}</td>
+      <td class="r num" style="white-space:nowrap">${x.idx && r.type !== 5 && !r.noG && ['roster', 'df'].includes(r.source) ? `<select class="gsel${x.gov ? ' ov' : ''}" title="${x.gov ? 'ฝ่ายบัญชีปรับเอง' : 'ตามสาขา / ค่าเริ่มต้น'}" onchange="setGDay('${esc(key)}','${x.date}',this.value)">${[['f', 'ได้ประกัน'], ['h', pgaTxt()], ['n', 'ไม่ได้ประกัน']].map(([v, l]) => `<option value="${v}" ${(x.g || 'f') === v ? 'selected' : ''}>${l}</option>`).join('')}</select> ${fmt(x.gDay)}` : x.idx ? fmt(x.gDay) : '<span class="muted">—</span>'}</td>
       <td>${x.amount > 0 ? '<span class="badge b-ok"><i data-lucide="activity"></i>มีเคส</span>' : x.idx ? '<span class="badge b-g"><i data-lucide="shield-check"></i>Guarantee</span>' : '—'}${x.g === 'h' ? ` <span class="badge b-warn">ประกัน ${fmt0(x.ga || PGA())}</span>` : x.g === 'n' ? ' <span class="badge b-gray">ไม่ได้ประกัน</span>' : ''}</td>
       <td>${x.status === 'nocase' && x.inRoster ? '<span class="badge b-warn"><i data-lucide="alert-triangle"></i>เข้าเวรแต่ไม่มียอดตรวจ</span>' : x.status === 'off' ? '<span class="badge b-info"><i data-lucide="calendar-plus"></i>นอกตารางเวร</span>' : '<span class="muted">ตรงตาราง</span>'}</td>
     </tr>`).join('')}
@@ -1336,6 +1347,7 @@ function openBreakdown(key) {
       <div class="field"><label>ธนาคาร</label><input class="input" list="bankList" value="${esc(p.bank || '')}" placeholder="เช่น TTB, KBANK, จ่ายบริษัท" onchange="updP('${esc(key)}','bank',this.value.trim())"></div>
       <div class="field"><label>เลขบัญชีธนาคาร</label><input class="input num" value="${esc(p.acct || '')}" placeholder="000-0-00000-0" onchange="updP('${esc(key)}','acct',this.value.trim())"></div>
       <div class="field"><label>สาขาหลัก</label><input class="input" value="${esc(p.branch)}" placeholder="${esc(r.branch || 'อัตโนมัติ')}" onchange="updP('${esc(key)}','branch',this.value)"></div>
+      ${r.type !== 5 ? `<div class="field" style="grid-column:1/-1"><label class="tgl"><span><b style="font-weight:600">ไม่คิดประกันรายวัน</b> <span class="muted" style="font-size:12px">— จ่ายตาม DF จริงเท่านั้น (ใช้ทุกสาขาของแพทย์ท่านนี้ · ใช้ต่อทุกงวดจนกว่าจะปิด)</span></span><input type="checkbox" ${p.noG ? 'checked' : ''} onchange="updP('${esc(key)}','noG',this.checked)"><span class="sw"></span></label></div>` : ''}
       ${r.type === 3 ? `
       <div class="field"><label>รายได้ประกันตามสัญญา (บาท/เดือน)</label><input class="input num" type="number" value="${p.guarantee}" onchange="updP('${esc(key)}','guarantee',+this.value)"></div>
       ${r.opDaily ? '' : `<div class="field"><label>วันทำงานเต็มเดือน (เฉพาะท่านนี้)</label><input class="input num" type="number" value="${p.schedDays ?? ''}" placeholder="ตามงวด (${r.sched})" onchange="updP('${esc(key)}','schedDays',this.value===''?null:+this.value)"></div>`}` : ''}
@@ -1381,6 +1393,7 @@ function openBreakdown(key) {
   };
 }
 function gFormula(r, S) {
+  if (r.noG) return 'ไม่คิดประกัน — จ่ายตาม DF จริง';
   if (r.type === 5) return `สัญญา RDM ${fmt(r.base)} ต่อเดือน (ไม่ Prorate · เทียบ DF รวมทุกสาขา)`;
   if (r.type === 4) return `${fmt0(S.rate4)} × ${r.days} วัน`;
   if (r.type === 3) return r.opDaily ? `ประกันรายวัน ${fmt0(r.opRate)} × ${r.days - r.gHalf - r.gNone} วัน (ไม่มี Top-up)` : `${fmt(r.base)} × (${r.days - r.gHalf - r.gNone} / ${r.sched} วันทำงานเต็มเดือน)`;
@@ -1391,9 +1404,23 @@ function stepFormula(days, S) {
   const a = Math.min(days, S.t2Start - 1), b = Math.max(0, Math.min(days, S.t3Start - 1) - (S.t2Start - 1)), c = Math.max(0, days - (S.t3Start - 1));
   return [a && `${fmt0(S.rate1)}×${a}`, b && `${fmt0(S.rate2)}×${b}`, c && `${fmt0(S.rate3)}×${c}`].filter(Boolean).join(' + ') || '0';
 }
+/** ฝ่ายบัญชีกำหนดสิทธิ์ประกันรายวันเอง (เก็บเฉพาะงวดนี้) */
+function setGDay(key, date, v) {
+  if (roBlock()) return;
+  const pr = state.doctors[key] = state.doctors[key] || {}; const o = { ...(pr.gOv || {}) }; o[date] = v; pr.gOv = o;
+  const sc = document.querySelector('#modal .m-body [style*="max-height:340px"]')?.scrollTop || 0;
+  renderAll(); openBreakdown(key); const el = document.querySelector('#modal .m-body [style*="max-height:340px"]'); if (el) el.scrollTop = sc;
+}
+function setGAll(key, v) {
+  if (roBlock()) return;
+  const r = RESULTS.find(x => x.key === key); if (!r) return;
+  const pr = state.doctors[key] = state.doctors[key] || {};
+  pr.gOv = v == null ? null : Object.fromEntries(r.daily.filter(x => x.idx).map(x => [x.date, v]));
+  renderAll(); openBreakdown(key);
+}
 function updP(key, f, v) {
   if (roBlock()) return;
-  const t = key.includes('@@') && !['overrideDays', 'overrideDF', 'note'].includes(f) ? baseKey(key) : key; // ค่าที่ปรับเฉพาะสาขาเก็บแยก ค่าอื่นใช้ร่วมกันทุกสาขา
+  const t = key.includes('@@') && !PER_FIELDS.includes(f) ? baseKey(key) : key; // ค่าที่ปรับเฉพาะสาขาเก็บแยก ค่าอื่นใช้ร่วมกันทุกสาขา
   state.doctors[t] = state.doctors[t] || {}; state.doctors[t][f] = v; if (f === 'type') state.doctors[t].typeLocked = true;
   renderAll(); if (RESULTS.some(r => r.key === key)) openBreakdown(key); else closeModal();
 }
@@ -1436,8 +1463,8 @@ function branchRulesHTML(S) {
   const ck = (b, f, x) => `<td style="text-align:center"><label class="tgl" style="justify-content:center"><input type="checkbox" data-br="${esc(b)}" data-f="${f}" ${x[f] ? 'checked' : ''}><span class="sw"></span></label></td>`;
   return `<div class="group" id="brRules"><h4><i data-lucide="git-branch"></i>สูตรรายสาขา (สำนักงานใหญ่กำหนด)</h4>
     <div class="muted" style="font-size:12px;margin:-4px 0 10px"><b>หมอทั่วไป</b>ที่ทำหลายสาขาคิดแยกแต่ละสาขาตามสูตรของสาขานั้น · <b>ผู้ดำเนินการ / RDM</b> รวมทุกสาขาและใช้สูตรของสาขาหลัก · สาขาที่เปิด “ประกันรายวัน” หมอได้วันละตามช่องบาท/วัน (วันที่สาขาติ๊ก “ประกัน 1,200” ได้ 1,200)</div>
-    <div style="border:1px solid var(--line);border-radius:14px;overflow:auto;max-height:360px"><table class="daily"><thead><tr><th>สาขา</th><th style="text-align:center">หมอทั่วไป<br>ประกัน +10%</th><th style="text-align:center">ประกันรายวัน<br>(ทั่วไป + ผู้ดำเนินการ)</th><th class="r">บาท / วัน</th><th style="text-align:center">ไม่หัก<br>ค่าบัตร</th></tr></thead><tbody>
-    ${list.map(b => { const x = (S.branchRules || {})[b] || {}; return `<tr><td><b style="font-weight:500">${esc(b)}</b></td>${ck(b, 'plus10', x)}${ck(b, 'opDaily', x)}<td class="r"><input class="input num" style="width:96px;height:32px;text-align:right" type="number" data-br="${esc(b)}" data-f="opRate" value="${x.opRate ?? ''}" placeholder="${fmt0(S.opRate)}"></td>${ck(b, 'noFee', x)}</tr>`; }).join('') || '<tr><td colspan="5" class="muted">ยังไม่มีสาขา — เพิ่มสาขาในแท็บ “จัดการสาขาและผู้ใช้” หรือนำเข้าข้อมูลก่อน</td></tr>'}
+    <div style="border:1px solid var(--line);border-radius:14px;overflow:auto;max-height:360px"><table class="daily"><thead><tr><th>สาขา</th><th style="text-align:center">หมอทั่วไป<br>ประกัน +10%</th><th style="text-align:center">ประกันรายวัน<br>(ทั่วไป + ผู้ดำเนินการ)</th><th class="r">บาท / วัน</th><th style="text-align:center">ไม่หัก<br>ค่าบัตร</th><th style="text-align:center">ไม่คิด<br>ประกัน</th></tr></thead><tbody>
+    ${list.map(b => { const x = (S.branchRules || {})[b] || {}; return `<tr><td><b style="font-weight:500">${esc(b)}</b></td>${ck(b, 'plus10', x)}${ck(b, 'opDaily', x)}<td class="r"><input class="input num" style="width:96px;height:32px;text-align:right" type="number" data-br="${esc(b)}" data-f="opRate" value="${x.opRate ?? ''}" placeholder="${fmt0(S.opRate)}"></td>${ck(b, 'noFee', x)}${ck(b, 'noG', x)}</tr>`; }).join('') || '<tr><td colspan="5" class="muted">ยังไม่มีสาขา — เพิ่มสาขาในแท็บ “จัดการสาขาและผู้ใช้” หรือนำเข้าข้อมูลก่อน</td></tr>'}
     </tbody></table></div>
     <div class="flex gap-2 mt-3"><input class="input" id="brNew" placeholder="เพิ่มชื่อสาขา (ตามที่ปรากฏใน Dentcloud)" style="max-width:320px"><button class="btn btn-ghost btn-sm" onclick="addRuleBranch()"><i data-lucide="plus"></i>เพิ่ม</button></div></div>`;
 }
@@ -2868,7 +2895,7 @@ function clearPeriod() {
     }
     if (doCalc) {
       state.roster = []; state.df = []; state.files = { roster: [], df: [] }; state.signInfo = null; state.portalGroups = {}; state.aliases = {};
-      Object.entries(state.doctors).forEach(([k, p]) => { p.overrideDays = null; p.overrideDF = null; p.note = ''; if (p.manual) delete state.doctors[k]; });
+      Object.entries(state.doctors).forEach(([k, p]) => { p.overrideDays = null; p.overrideDF = null; p.note = ''; p.gOv = null; if (p.manual) delete state.doctors[k]; });
       msg.unshift('ล้างข้อมูลคำนวณ');
     }
     closeModal(); renderAll(); renderPeriodBar(); if (UI.view === 'track') renderTrack();
@@ -2983,7 +3010,7 @@ async function fbLogout() {
    ========================================================================= */
 const PER = { list: {}, unsub: null, ro: false, saved: null, closedWs: null, demoSaved: null, sync: '', syncMsg: '', lastHash: {}, timer: null, busy: null, cfgHash: '', cfgTimer: null, loadedFor: null };
 const WS_KEYS = ['roster', 'df', 'files', 'signInfo', 'aliases', 'portalGroups', 'periodSched'];
-const PER_FIELDS = ['overrideDays', 'overrideDF', 'note'];
+const PER_FIELDS = ['overrideDays', 'overrideDF', 'note', 'gOv'];
 const CHUNK = 250000;
 const accReady = () => !!(FB.db && FB.user && isAccP(FB.profile));
 function roBlock() { if (!PER.ro) return false; toast(`งวด ${periodShort(state.period)} ปิดแล้ว (จ่ายเงินแล้ว) — ดูได้อย่างเดียว`, 'lock'); return true; }
@@ -3005,7 +3032,7 @@ function wsPack(full) {
 function wsApply(ws) {
   ws = ws || {}; const e = wsEmpty();
   WS_KEYS.forEach(k => state[k] = ws[k] ?? e[k]);
-  Object.entries(state.doctors).forEach(([k, p]) => { if (p.manual || k.includes('@@')) delete state.doctors[k]; else { p.overrideDays = null; p.overrideDF = null; p.note = ''; } });
+  Object.entries(state.doctors).forEach(([k, p]) => { if (p.manual || k.includes('@@')) delete state.doctors[k]; else { p.overrideDays = null; p.overrideDF = null; p.note = ''; p.gOv = null; } });
   Object.entries(ws.doctors || {}).forEach(([k, p]) => state.doctors[k] = { ...(state.doctors[k] || {}), ...p });
   Object.entries(ws.adj || {}).forEach(([k, a]) => state.doctors[k] = { ...(state.doctors[k] || { name: a.name || k }), ...a });
 }
@@ -3357,7 +3384,7 @@ async function setDocGroup(code, di, g, el) {
   catch (e) { toast(fbErr(e), 'alert-circle'); } finally { el.disabled = false; }
 }
 /* ---------- เผยแพร่ยอด DF ให้สาขา (ไม่รวม RDM — ข้อมูลความลับ) ---------- */
-const PUB_KEYS = ['key', 'name', 'code', 'branch', 'type', 'group', 'days', 'source', 'earned', 'dfOverridden', 'fee', 'feeApplied', 'base', 'G', 'ratio', 'sched', 'topPct', 'topAmt', 'totalEarned', 'netEarned', 'winner', 'final', 'hqTop', 'whtPct', 'wht', 'net', 'tierLabel', 'daily', 'dfNoDate', 'dfDays', 'gHalf', 'gNone', 'vatInc', 'whtBase', 'fixedSum', 'scheme', 'gBonus', 'opDaily', 'opRate', 'feeFirst'];
+const PUB_KEYS = ['key', 'name', 'code', 'branch', 'type', 'group', 'days', 'source', 'earned', 'dfOverridden', 'fee', 'feeApplied', 'base', 'G', 'ratio', 'sched', 'topPct', 'topAmt', 'totalEarned', 'netEarned', 'winner', 'final', 'hqTop', 'whtPct', 'wht', 'net', 'tierLabel', 'daily', 'dfNoDate', 'dfDays', 'gHalf', 'gNone', 'vatInc', 'whtBase', 'fixedSum', 'noG', 'scheme', 'gBonus', 'opDaily', 'opRate', 'feeFirst'];
 function publishDF() {
   if (!FB.user || !isAccP(FB.profile)) { toast('กรุณาเข้าสู่ระบบฝ่ายบัญชีที่แท็บ “ติดตามสาขา” ก่อน', 'alert-circle'); setView('track'); return; }
   if (!RESULTS.length) { toast('ยังไม่มีผลการคำนวณ', 'alert-circle'); return; }
