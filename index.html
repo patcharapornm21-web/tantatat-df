@@ -1128,7 +1128,7 @@ function compute() {
     }
 
     results.push({
-      key: part ? `${d.key}@@${part.branch}` : d.key, docKey: d.key, part: !!part, name: p.name || d.name, code: p.code || d.code || '', branch, type, p,
+      key: part ? `${d.key}@@${part.branch}` : d.key, docKey: d.key, part: !!part, name: p.name || d.name, code: p.code || d.code || '', branch, branches: part ? [part.branch] : [...new Set([branch, ...Object.keys(d.rBranch), ...Object.keys(d.dfBranch)].filter(Boolean))], type, p,
       days, source, earned, earnedRaw, dfOverridden, fee: r2(fee), feeApplied: winner === 'df' ? feeApplied : 0,
       base: r2(base), G, ratio, sched, topPct, topAmt, totalEarned, netEarned, winner, final, hqTop,
       whtPct, wht, net, tierLabel, daily, gHalf, gNone, fixedSum, noG, scheme, gBonus, opDaily, opRate, feeFirst, dupDays, vatInc, whtBase, group: groupOfType(type), dfNoDate: d.dfNoDate, alerts,
@@ -1225,7 +1225,7 @@ function renderSummary() {
      <span class="chip"><i data-lucide="alert-triangle" style="color:#E6A100"></i>มีแจ้งเตือน <b>${alertN}</b></span>`;
 }
 function renderFilters() {
-  const bs = [...new Set(RESULTS.map(r => r.branch).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'th'));
+  const bs = [...new Set(RESULTS.flatMap(r => r.branches || [r.branch]).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'th'));
   const sel = $('#fBranch');
   if (UI.branch && !bs.includes(UI.branch)) UI.branch = '';
   sel.innerHTML = `<option value="">ทุกสาขา</option>` + bs.map(b => `<option ${b === UI.branch ? 'selected' : ''}>${esc(b)}</option>`).join('');
@@ -1234,7 +1234,7 @@ function filtered() {
   const q = nkey(UI.q);
   let R = RESULTS.filter(r =>
     (!q || nkey(r.name).includes(q) || String(r.code).toLowerCase().includes(q)) &&
-    (!UI.branch || r.branch === UI.branch) && (!UI.type || r.type == UI.type) &&
+    (!UI.branch || r.branch === UI.branch || (r.branches || []).includes(UI.branch)) && (!UI.type || r.type == UI.type) &&
     (UI.alert === 'all' || (UI.alert === 'alert' ? r.hardAlerts > 0 : r.hardAlerts === 0)));
   const { key, dir } = UI.sort;
   R.sort((a, b) => {
@@ -1255,7 +1255,7 @@ function renderTable() {
   $('#tbody').innerHTML = R.map(r => `
     <tr data-key="${esc(r.key)}" class="fade-in">
       <td class="name"><div class="flex items-center gap-3"><span class="ava-p ${/ทพญ/.test(r.name) ? 'f' : ''}">${/^\s*ทพญ/.test(r.name) ? 'ทพญ.' : /^\s*ทพ/.test(r.name) ? 'ทพ.' : esc(avatarOf(r.name))}</span><div style="min-width:0"><b>${esc(r.name)}</b><small>${esc(r.code || '—')} · ${r.tierLabel}${r.gHalf || r.gNone ? ` · ปรับสิทธิ์ ${r.gHalf + r.gNone} วัน` : ''}</small></div></div></td>
-      <td>${esc(r.branch || '—')}</td>
+      <td>${esc(r.branch || '—')}${(r.branches || []).length > 1 ? `<div title="${esc(r.branches.join(', '))}" style="font-size:11.5px;color:var(--muted,#86868B)">รวม ${r.branches.length} สาขา</div>` : ''}</td>
       <td onclick="event.stopPropagation()"><select class="select type-sel t${r.type}" onchange="setType('${esc(r.key)}',this.value)">
         ${typeOptions(r.type)}</select></td>
       <td class="r num"><b style="font-weight:600">${r.days}</b> วัน${r.type === 3 ? `<span class="pct">/${r.sched}</span>` : ''}</td>
@@ -2120,7 +2120,7 @@ function renderExport() {
         <button class="btn-text" style="flex:1;text-align:left;font-weight:600;font-size:14px" onclick="EXP.open['${esc(g.b)}']=!EXP.open['${esc(g.b)}'];renderExport()">${g.code ? `<span class="code-b num" style="font-size:11px">${esc(g.code)}</span> ` : ''}${esc(g.b)} <span class="muted" style="font-weight:400;font-size:12px">· ${on}/${g.rows.length} ท่าน</span></button>
         <span class="num" style="font-size:13px">${fmt(g.rows.filter(r => K.has(r.key)).reduce((a, r) => a + r.net, 0))}</span>
         <i data-lucide="${EXP.open[g.b] ? 'chevron-up' : 'chevron-down'}" style="width:16px;height:16px;color:var(--muted);cursor:pointer" onclick="EXP.open['${esc(g.b)}']=!EXP.open['${esc(g.b)}'];renderExport()"></i></div>
-      ${EXP.open[g.b] ? `<div style="padding:0 14px 10px 44px;display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:4px 14px">${g.rows.map(r => `<label class="flex items-center gap-2" style="font-size:13px;cursor:pointer"><input type="checkbox" ${K.has(r.key) ? 'checked' : ''} onchange="this.checked?EXP.sel.keys.add('${esc(r.key)}'):EXP.sel.keys.delete('${esc(r.key)}');renderExport()">${esc(r.name)}${r.type === 5 ? ' <span class="badge b-red" style="font-size:10px">RDM</span>' : ''}</label>`).join('')}</div>` : ''}
+      ${EXP.open[g.b] ? `<div style="padding:0 14px 10px 44px;display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:4px 14px">${g.rows.map(r => `<label class="flex items-center gap-2" style="font-size:13px;cursor:pointer"><input type="checkbox" ${K.has(r.key) ? 'checked' : ''} onchange="this.checked?EXP.sel.keys.add('${esc(r.key)}'):EXP.sel.keys.delete('${esc(r.key)}');renderExport()">${esc(r.name)}${r.type === 5 ? ' <span class="badge b-red" style="font-size:10px">RDM</span>' : r.type === 3 ? ' <span class="badge b-g" style="font-size:10px">ดำเนินการ</span>' : ''}</label>`).join('')}</div>` : ''}
     </div>`; }).join('');
   let body;
   if (EXP.tab === 'bank') {
@@ -2135,6 +2135,8 @@ function renderExport() {
       </tbody></table></div>`;
   } else body = `<div class="flex items-center gap-3 mb-2"><b style="font-size:13px">เลือกสาขา / แพทย์</b><span class="muted" style="font-size:12px;flex:1">คลิกชื่อสาขาเพื่อเลือกรายคน</span>
       <button class="btn btn-text btn-sm" onclick="RESULTS.forEach(r=>EXP.sel.keys.add(r.key));renderExport()">เลือกทั้งหมด</button><button class="btn btn-text btn-sm" onclick="EXP.sel.keys.clear();renderExport()">ไม่เลือก</button></div>
+    <div class="flex items-center gap-2 mb-3 flex-wrap"><span class="muted" style="font-size:12.5px">เลือกเฉพาะกลุ่ม:</span>${Object.entries(GROUPS).map(([g, x]) => { const rs = RESULTS.filter(r => groupOfType(r.type) === g), on = rs.filter(r => K.has(r.key)).length, only = on && on === rs.length && nSel === on;
+      return `<button class="btn btn-sm ${only ? 'btn-primary' : 'btn-ghost'}" ${rs.length ? '' : 'disabled'} onclick="expOnly('${g}')"><i data-lucide="${x.i}"></i>${x.t} <span style="opacity:.7">(${rs.length})</span></button>`; }).join('')}</div>
     <div style="border:1px solid var(--line);border-radius:14px;overflow:auto;max-height:46vh">${pick}</div>
     ${EXP.tab === 'card' ? cardInfoHTML() : EXP.tab === 'excel' ? `<div class="group mt-4" style="background:#F5F9FF;border-color:#DCE8FB;margin-bottom:0;font-size:12.5px"><b>Excel รายสาขา: สรุป + รายคน</b> — ไฟล์ละ 1 สาขา: แผ่นแรก “สรุปรวม” + แผ่นงานของแพทย์แต่ละท่าน (ใบสรุปค่าตอบแทน) <b>พร้อมสูตรคำนวณ</b> แก้ตัวเลขใน Excel แล้วยอดคำนวณใหม่ · เลือกหลายสาขาได้เป็น ZIP<br><b>สรุปรวมทุกสาขา</b> — 1 ไฟล์ หน้าแรกสรุปทุกสาขา + แยกแผ่นรายสาขา (แบบรายงานสรุป DF + เงินประกัน)</div>`
       : `<div class="group mt-4" style="background:#F5F9FF;border-color:#DCE8FB;margin-bottom:0;font-size:12.5px">ดาวน์โหลด Pay Slip เป็น <b>PDF แยกไฟล์รายคน</b> (1 หน้า A4) รวมใน ZIP แยกโฟลเดอร์ตามสาขา · หรือพิมพ์รวมทีเดียว</div>`}`;
@@ -2147,6 +2149,8 @@ function renderExport() {
     <div class="m-foot">${foot}</div>`, 'md');
   document.querySelectorAll('#modal input[data-mixed]').forEach(x => x.indeterminate = true);
 }
+function expOnly(g) { EXP.sel.keys.clear(); RESULTS.filter(r => groupOfType(r.type) === g).forEach(r => EXP.sel.keys.add(r.key)); G_OPEN_ALL(); renderExport(); }
+function G_OPEN_ALL() { expGroups().forEach(g => { if (g.rows.some(r => EXP.sel.keys.has(r.key)) && g.rows.some(r => !EXP.sel.keys.has(r.key))) EXP.open[g.b] = true; }); }
 function expToggleBranch(b, on) { RESULTS.filter(r => brOf(r) === b).forEach(r => on ? EXP.sel.keys.add(r.key) : EXP.sel.keys.delete(r.key)); renderExport(); }
 function setBank(k, f, v) {
   if (roBlock()) { renderExport(); return; }
