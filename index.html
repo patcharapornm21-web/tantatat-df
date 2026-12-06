@@ -534,6 +534,7 @@
   .slip td{padding:3px 6px;border-bottom:1px solid #EEE}
   .slip .r{text-align:right}
   .slip tr.nc td{color:#8A5A00;background:#FFFBEF}
+  .slip tr.dupd td{background:#F5F0FF}
   .slip tr.sub td{font-weight:600;background:#F5F5F7}
   .slip .fin td{padding:5px 8px;font-size:11px}
   .slip .fin tr.net td{background:var(--navy);color:#fff;font-weight:600;font-size:12.5px}
@@ -1014,8 +1015,9 @@ function compute() {
     D.forEach(r => { d.inDF = true;
     if (r.code && !d.code) d.code = r.code;
     if (r.date) {
-      const a = d.df.get(r.date) || { amount: 0, fee: 0, branches: [] };
+      const a = d.df.get(r.date) || { amount: 0, fee: 0, branches: [], byB: {} };
       a.amount += r.amount || 0; a.fee += feeOf(r);
+      { const bb = a.byB[r.branch || ''] = a.byB[r.branch || ''] || { amount: 0, fee: 0 }; bb.amount += r.amount || 0; bb.fee += feeOf(r); }
       if (r.branch && !a.branches.includes(r.branch)) a.branches.push(r.branch);
       d.df.set(r.date, a);
     } else { d.dfNoDate += r.amount || 0; d.feeNoDate += feeOf(r); }
@@ -1128,7 +1130,7 @@ function compute() {
       let status;
       if (rosterLoaded && d.inRoster && rDates.length) status = inR ? (amt > 0 ? 'ok' : 'nocase') : (amt !== 0 && !extraSet.has(dt) ? 'off' : 'ok');
       else status = amt > 0 ? 'ok' : 'nocase';
-      return { date: dt, branch: (inR ? d.rDates.get(dt) : '') || (a ? a.branches.join(', ') : ''), dfBranch: a ? a.branches.join(', ') : '', inRoster: inR, g: (gOv[dt] != null ? (['f', 'x'].includes(gOv[dt]) ? '' : gOv[dt]) : d.rG.get(dt)) || '', gv: gOv[dt] ?? null, ga: gOv[dt] != null ? (gOv[dt] === 'h' ? PGA() : 0) : d.rGA.get(dt) || 0, gov: gOv[dt] != null, amount: amt, fee: a ? a.fee : 0, idx, gDay: idx && perDay[idx - 1] != null ? perDay[idx - 1] : 0, status };
+      return { date: dt, branch: (inR ? d.rDates.get(dt) : '') || (a ? a.branches.join(', ') : ''), dfBranch: a ? a.branches.join(', ') : '', byB: a ? a.byB : {}, rBr: inR ? String(d.rDates.get(dt) || '').split(', ').filter(Boolean) : [], inRoster: inR, g: (gOv[dt] != null ? (['f', 'x'].includes(gOv[dt]) ? '' : gOv[dt]) : d.rG.get(dt)) || '', gv: gOv[dt] ?? null, ga: gOv[dt] != null ? (gOv[dt] === 'h' ? PGA() : 0) : d.rGA.get(dt) || 0, gov: gOv[dt] != null, amount: amt, fee: a ? a.fee : 0, idx, gDay: idx && perDay[idx - 1] != null ? perDay[idx - 1] : 0, status };
     });
 
     // วันเดียวกันหลายสาขา (ตารางเวร หรือ DF) นับเป็น 1 วันเสมอ
@@ -2402,7 +2404,7 @@ function paidWorkbook(g, period, opts = {}) {
     const th = { font: font({ sz: 9, bold: true, color: { rgb: lite } }), fill: fill(sand), border: BL, alignment: { horizontal: 'center', vertical: 'center', wrapText: true } };
     ['#', 'วันที่', 'สาขา', 'รายการ', 'ค่าธรรมเนียม', 'ยอด DF จริง', 'ประกัน/วัน', bonus ? `+${r.gBonus}%` : 'บวกเพิ่ม', 'รวมประกัน/วัน', 'สถานะ'].forEach((h, c) => set(18, c, h, th)); hgt(18, 20);
     let rr = 19; const sub = [];
-    const byB = {}; r.daily.forEach(x => { const b = (x.branch || g.b || '—').split(', ')[0]; (byB[b] = byB[b] || []).push(x); });
+    const byB = {}; splitDaily(r, g.b).forEach(({ b, list }) => byB[b] = list.map(o => ({ ...o.x, amount: o.amount, fee: o.fee, _p: o.primary, _d: o.dup, idx: o.primary ? o.x.idx : null })));
     const cs = (o = {}) => ({ font: font(o.f || {}), border: BL, alignment: { horizontal: o.h || 'left', vertical: 'center' }, ...(o.n ? { numFmt: NUM } : {}), ...(o.fill ? { fill: fill(o.fill) } : {}) });
     let n = 0; const GT = { 4: 0, 5: 0, 8: 0 };
     Object.entries(byB).forEach(([b, list]) => {
@@ -2410,11 +2412,11 @@ function paidWorkbook(g, period, opts = {}) {
       list.forEach(x => {
         const counted = !!x.idx, fixed = x.g === 'h', none = x.g === 'n';
         const gBase = !counted || none ? 0 : fixed ? (x.gDay || 0) : bonus ? r2(x.gDay / (1 + bonus)) : (x.gDay || 0);
-        const st = x.status === 'nocase' ? 'เวรไม่เกิดรายได้' : x.status === 'off' ? 'นอกตารางเวร' : !counted ? 'ไม่นับวัน' : fixed ? `ประกัน ${fmt0(x.gDay)}` : none ? 'ไม่ได้ประกัน' : 'ตรงตาราง';
+        const st = x._d ? (x._p ? 'วันซ้ำ · นับ 1 วัน' : 'วันซ้ำ · นับที่สาขาอื่น') : x.status === 'nocase' ? 'เวรไม่เกิดรายได้' : x.status === 'off' ? 'นอกตารางเวร' : !counted ? 'ไม่นับวัน' : fixed ? `ประกัน ${fmt0(x.gDay)}` : none ? 'ไม่ได้ประกัน' : 'ตรงตาราง';
         set(rr, 0, counted ? ++n : '', cs({ h: 'center', f: { color: { rgb: mut } } }));
         set(rr, 1, thDate(x.date), cs({ f: { color: { rgb: mut } } }));
         set(rr, 2, b, cs({ f: { color: { rgb: mut } } }));
-        set(rr, 3, x.amount > 0 ? 'ค่าตอบแทน DF (ตามหัตถการจริง)' : counted ? 'วันเข้าเวร (ไม่มีรายได้)' : '—', cs());
+        set(rr, 3, x.amount > 0 ? 'ค่าตอบแทน DF (ตามหัตถการจริง)' : counted || x.inRoster ? 'วันเข้าเวร (ไม่มีรายได้)' : '—', cs(x._d ? { fill: 'F5F0FF' } : {}));
         set(rr, 4, r2(x.fee || 0), cs({ h: 'right', n: 1, f: { color: { rgb: red } } }));
         set(rr, 5, r2(x.amount || 0), cs({ h: 'right', n: 1, f: { bold: true, color: { rgb: blue } } }));
         set(rr, 6, gBase, cs({ h: 'right', n: 1 }));
@@ -2422,7 +2424,7 @@ function paidWorkbook(g, period, opts = {}) {
         const iv = gBase + (bonus && counted && !fixed && !none ? r2(gBase * bonus) : 0);
         set(rr, 8, { f: `G${rr + 1}+H${rr + 1}`, v: iv }, cs({ h: 'right', n: 1, f: { bold: true } }));
         ST[4] += r2(x.fee || 0); ST[5] += r2(x.amount || 0); ST[8] += iv;
-        set(rr, 9, st, { font: font({ sz: 9, color: { rgb: st === 'ตรงตาราง' ? green : mut } }), fill: fill(st === 'ตรงตาราง' ? 'EAF5EA' : 'F5F5F4'), border: BL, alignment: { horizontal: 'center' } });
+        set(rr, 9, st, { font: font({ sz: 9, color: { rgb: x._d ? '7C3AED' : st === 'ตรงตาราง' ? green : mut } }), fill: fill(x._d ? 'F5F0FF' : st === 'ตรงตาราง' ? 'EAF5EA' : 'F5F5F4'), border: BL, alignment: { horizontal: 'center' } });
         rr++;
       });
       const tot = { font: font({ bold: true }), fill: fill(sand), border: BL, alignment: { horizontal: 'right' } }, totN = { ...tot, numFmt: NUM };
@@ -2731,11 +2733,11 @@ function slipDoc(r, idx, k = 1) {
     const W = fin ? [16, '*', 82, 105] : ths.map((h, i) => i === 0 ? 14 : i === 3 ? '*' : 'auto');
     const bodyR = [ths.map(h => ({ text: T(h), bold: true, color: '#fff', fillColor: NAVY, fontSize: z(8.5), alignment: h.classList.contains('r') ? 'right' : 'left' }))];
     [...t.querySelectorAll('tbody tr')].forEach(tr => {
-      const cls = tr.className, net = /\bnet\b/.test(cls), sub = /\bsub\b/.test(cls), nc = /\bnc\b/.test(cls);
+      const cls = tr.className, net = /\bnet\b/.test(cls), sub = /\bsub\b/.test(cls), nc = /\bnc\b/.test(cls); const dupd = /\bdupd\b/.test(cls);
       const row = [];
       [...tr.children].forEach(td => {
         const span = Math.max(1, Math.min(+td.getAttribute('colspan') || 1, ths.length - row.length));
-        row.push({ text: T(td), colSpan: span > 1 ? span : undefined, alignment: td.classList.contains('r') ? 'right' : 'left', fontSize: z(net ? 11.5 : 8.8), bold: net || sub, color: net ? '#fff' : nc ? '#8A5A00' : '#1D1D1F', fillColor: net ? NAVY : sub ? GRAY : nc ? '#FFFBEF' : undefined });
+        row.push({ text: T(td), colSpan: span > 1 ? span : undefined, alignment: td.classList.contains('r') ? 'right' : 'left', fontSize: z(net ? 11.5 : 8.8), bold: net || sub, color: net ? '#fff' : nc ? '#8A5A00' : '#1D1D1F', fillColor: net ? NAVY : sub ? GRAY : nc ? '#FFFBEF' : dupd ? '#F5F0FF' : undefined });
         for (let i = 1; i < span; i++) row.push('');
       });
       while (row.length < ths.length) row.push('');
@@ -2782,6 +2784,25 @@ async function downloadPDFs(keys) {
   toast(`ดาวน์โหลด PDF ${list.length} ไฟล์ (ZIP แยกโฟลเดอร์ตามสาขา)`, 'file-down');
 }
 
+/** แตกตารางรายวันเป็นรายสาขา: วันเดียวกันทำหลายสาขา → แสดงทุกสาขา (ระบุวันซ้ำ) แต่นับวัน / ประกัน 1 ครั้ง (แถวหลัก) */
+function splitDaily(r, fallbackB) {
+  const out = [];
+  r.daily.forEach(x => {
+    const byB = x.byB || {}, dfB = Object.keys(byB).filter(Boolean);
+    let B = [...new Set([...(x.rBr || []), ...dfB])];
+    if (!B.length) B = [(x.branch || fallbackB || '—').split(', ')[0]];
+    const amt = b => (byB[b] ? byB[b].amount : 0) + (b === B[0] && byB[''] ? byB[''].amount : 0);
+    const fee = b => (byB[b] ? byB[b].fee : 0) + (b === B[0] && byB[''] ? byB[''].fee : 0);
+    const hasDF = Object.keys(byB).length > 0;
+    const prim = B.find(b => amt(b) > 0) || B[0], dup = B.length > 1;
+    B.forEach(b => out.push({ x, b, amount: hasDF ? amt(b) : x.amount || 0, fee: hasDF ? fee(b) : x.fee || 0, primary: b === prim, dup }));
+  });
+  const order = []; out.forEach(o => { if (!order.includes(o.b)) order.push(o.b); });
+  const tot = b => out.filter(o => o.b === b).reduce((a, o) => a + o.amount, 0), main = (r.branch || fallbackB || '').split(', ')[0];
+  order.sort((a, b) => (b === main) - (a === main) || tot(b) - tot(a) || a.localeCompare(b, 'th'));
+  return order.map(b => ({ b, list: out.filter(o => o.b === b).sort((p, q) => p.x.date.localeCompare(q.x.date)) }));
+}
+
 /* =========================================================================
    PAY SLIP
    ========================================================================= */
@@ -2791,16 +2812,16 @@ function slipHTML(r, idx) {
   const [y, m] = (state.period || defaultPeriod()).split('-').map(Number);
   const docNo = `${S.docPrefix}-${y + 543}-${pad(m)}-${String(idx + 1).padStart(3, '0')}`;
   const gDays = r.daily.filter(x => x.idx && x.amount <= 0).length;
-  const byBranch = {};
-  r.daily.forEach(x => { const b = x.branch || '—'; (byBranch[b] = byBranch[b] || []).push(x); });
+  const groups = splitDaily(r);
   let rowsHtml = '', n = 0;
-  Object.entries(byBranch).forEach(([b, list]) => {
+  groups.forEach(({ b, list: L0 }) => {
+    const list = L0.map(o => ({ ...o.x, amount: o.amount, fee: o.fee, _p: o.primary, _d: o.dup, idx: o.primary ? o.x.idx : null }));
     list.forEach(x => {
-      n++;
-      const nc = x.status === 'nocase' && x.inRoster;
-      rowsHtml += `<tr class="${nc ? 'nc' : ''}"><td>${n}</td><td>${thDate(x.date)}</td><td>${esc(b)}</td><td>${x.amount > 0 ? 'ค่าตอบแทน DF (ตามหัตถการจริง)' : x.inRoster ? 'เวรไม่เกิดรายได้' : '—'}</td>${S.feeDeduct ? `<td class="r">${fmt(x.fee)}</td>` : ''}<td class="r">${fmt(x.amount)}</td><td class="r">${x.idx ? fmt(x.gDay) : '—'}</td><td>${nc ? 'เข้าเวรแต่ไม่มียอดตรวจ' : x.status === 'off' ? 'นอกตารางเวร' : 'ตรงตาราง'}</td></tr>`;
+      if (x._p) n++;
+      const nc = x.status === 'nocase' && x.inRoster && x._p && !x.amount;
+      rowsHtml += `<tr class="${x._d ? 'dupd' : nc ? 'nc' : ''}"><td>${x._p ? n : '·'}</td><td>${thDate(x.date)}</td><td>${esc(b)}</td><td>${x.amount > 0 ? 'ค่าตอบแทน DF (ตามหัตถการจริง)' : x.inRoster ? 'เวรไม่เกิดรายได้' : '—'}</td>${S.feeDeduct ? `<td class="r">${fmt(x.fee)}</td>` : ''}<td class="r">${fmt(x.amount)}</td><td class="r">${x.idx ? fmt(x.gDay) : '—'}</td><td>${x._d ? `<span style="color:#7C3AED">${x._p ? 'วันซ้ำ · นับ 1 วัน' : 'วันซ้ำ · นับที่สาขาอื่น'}</span>` : nc ? 'เข้าเวรแต่ไม่มียอดตรวจ' : x.status === 'off' ? 'นอกตารางเวร' : 'ตรงตาราง'}</td></tr>`;
     });
-    if (Object.keys(byBranch).length > 1) rowsHtml += `<tr class="sub"><td colspan="4">รวม สาขา ${esc(b)}</td>${S.feeDeduct ? `<td class="r">${fmt(list.reduce((s, x) => s + x.fee, 0))}</td>` : ''}<td class="r">${fmt(list.reduce((s, x) => s + x.amount, 0))}</td><td class="r">${fmt(list.reduce((s, x) => s + (x.idx ? x.gDay : 0), 0))}</td><td></td></tr>`;
+    if (groups.length > 1) rowsHtml += `<tr class="sub"><td colspan="4">รวม สาขา ${esc(b)}</td>${S.feeDeduct ? `<td class="r">${fmt(list.reduce((s, x) => s + x.fee, 0))}</td>` : ''}<td class="r">${fmt(list.reduce((s, x) => s + x.amount, 0))}</td><td class="r">${fmt(list.reduce((s, x) => s + (x.idx ? x.gDay : 0), 0))}</td><td></td></tr>`;
   });
   if (r.dfNoDate) rowsHtml += `<tr><td>—</td><td colspan="3">DF ที่ไม่ระบุวันที่</td>${S.feeDeduct ? '<td></td>' : ''}<td class="r">${fmt(r.dfNoDate)}</td><td></td><td></td></tr>`;
   if (!rowsHtml) rowsHtml = `<tr><td colspan="8" style="text-align:center;color:#86868B;padding:10px">ไม่มีข้อมูลรายวัน — วันเข้างาน ${r.days} วัน (${r.source === 'manual' ? 'ระบุด้วยมือ' : 'จากตารางเวร'})</td></tr>`;
