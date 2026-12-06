@@ -1006,7 +1006,9 @@ function compute() {
     const rDates = [...d.rDates.keys()].sort();
     const dfDates = [...d.df.keys()].sort();
     let source, workDates;
-    const extra = rDates.length ? dfDates.filter(x => !d.rDates.has(x) && unrostered(d.df.get(x))) : [];
+    const gO0 = p.gOv || {};
+    // วันมียอด DF นอกตารางเวร: ฝ่ายบัญชีเลือกนับเป็นวันทำงาน (ได้ประกัน / ประกัน 1,200 / ไม่ได้ประกัน) หรือไม่นับ (x)
+    const extra = rDates.length ? dfDates.filter(x => !d.rDates.has(x) && (gO0[x] === 'x' ? false : gO0[x] ? d.df.get(x).amount !== 0 : unrostered(d.df.get(x)))) : [];
     if (rDates.length) { source = 'roster'; workDates = [...rDates, ...extra].sort(); }
     else if (d.rCount > 0) { source = 'roster-count'; workDates = []; }
     else { source = 'df'; workDates = dfDates.filter(x => d.df.get(x).amount > 0); }
@@ -1092,7 +1094,7 @@ function compute() {
       let status;
       if (rosterLoaded && d.inRoster && rDates.length) status = inR ? (amt > 0 ? 'ok' : 'nocase') : (amt !== 0 && !extraSet.has(dt) ? 'off' : 'ok');
       else status = amt > 0 ? 'ok' : 'nocase';
-      return { date: dt, branch: (inR ? d.rDates.get(dt) : '') || (a ? a.branches.join(', ') : ''), dfBranch: a ? a.branches.join(', ') : '', inRoster: inR, g: (gOv[dt] != null ? (gOv[dt] === 'f' ? '' : gOv[dt]) : d.rG.get(dt)) || '', ga: gOv[dt] != null ? (gOv[dt] === 'h' ? PGA() : 0) : d.rGA.get(dt) || 0, gov: gOv[dt] != null, amount: amt, fee: a ? a.fee : 0, idx, gDay: idx && perDay[idx - 1] != null ? perDay[idx - 1] : 0, status };
+      return { date: dt, branch: (inR ? d.rDates.get(dt) : '') || (a ? a.branches.join(', ') : ''), dfBranch: a ? a.branches.join(', ') : '', inRoster: inR, g: (gOv[dt] != null ? (['f', 'x'].includes(gOv[dt]) ? '' : gOv[dt]) : d.rG.get(dt)) || '', gv: gOv[dt] ?? null, ga: gOv[dt] != null ? (gOv[dt] === 'h' ? PGA() : 0) : d.rGA.get(dt) || 0, gov: gOv[dt] != null, amount: amt, fee: a ? a.fee : 0, idx, gDay: idx && perDay[idx - 1] != null ? perDay[idx - 1] : 0, status };
     });
 
     // วันเดียวกันหลายสาขา (ตารางเวร หรือ DF) นับเป็น 1 วันเสมอ
@@ -1316,7 +1318,16 @@ function openBreakdown(key) {
       <td class="r num">${x.amount ? fmt(x.amount) : '<span class="muted">0.00</span>'}</td>
       <td><div class="bar"><i style="width:${Math.max(0, x.amount) / maxAmt * 100}%"></i></div></td>
       ${S.feeDeduct ? `<td class="r num muted">${fmt(x.fee)}</td>` : ''}
-      <td class="r num" style="white-space:nowrap">${x.idx && r.type !== 5 && !r.noG && ['roster', 'df'].includes(r.source) ? `<select class="gsel${x.gov ? ' ov' : ''}" title="${x.gov ? 'ฝ่ายบัญชีปรับเอง' : 'ตามสาขา / ค่าเริ่มต้น'}" onchange="setGDay('${esc(key)}','${x.date}',this.value)">${[['f', 'ได้ประกัน'], ['h', pgaTxt()], ['n', 'ไม่ได้ประกัน']].map(([v, l]) => `<option value="${v}" ${(x.g || 'f') === v ? 'selected' : ''}>${l}</option>`).join('')}</select> ${fmt(x.gDay)}` : x.idx ? fmt(x.gDay) : '<span class="muted">—</span>'}</td>
+      <td class="r num" style="white-space:nowrap">${(() => {
+        const offDF = !x.inRoster && x.amount !== 0 && r.source === 'roster';
+        if (r.type !== 5 && !r.noG && ((x.idx && ['roster', 'df'].includes(r.source)) || offDF)) {
+          const opts = [['f', 'ได้ประกัน'], ['h', pgaTxt()], ['n', 'ไม่ได้ประกัน']];
+          if (offDF) opts.unshift(['x', 'ไม่นับวัน (นอกตารางเวร)']);
+          const cur = x.idx ? (x.gv === 'x' ? 'x' : x.g || 'f') : 'x';
+          return `<select class="gsel${x.gov ? ' ov' : ''}" title="${offDF ? 'มียอด DF แต่ไม่มีในตารางเวร — เลือกนับเป็นวันทำงานและสิทธิ์ประกันได้' : x.gov ? 'ฝ่ายบัญชีปรับเอง' : 'ตามสาขา / ค่าเริ่มต้น'}" onchange="setGDay('${esc(key)}','${x.date}',this.value)">${opts.map(([v, l]) => `<option value="${v}" ${cur === v ? 'selected' : ''}>${l}</option>`).join('')}</select> ${x.idx ? fmt(x.gDay) : '<span class="muted">—</span>'}`;
+        }
+        return x.idx ? fmt(x.gDay) : '<span class="muted">—</span>';
+      })()}</td>
       <td>${x.amount > 0 ? '<span class="badge b-ok"><i data-lucide="activity"></i>มีเคส</span>' : x.idx ? '<span class="badge b-g"><i data-lucide="shield-check"></i>Guarantee</span>' : '—'}${x.g === 'h' ? ` <span class="badge b-warn">ประกัน ${fmt0(x.ga || PGA())}</span>` : x.g === 'n' ? ' <span class="badge b-gray">ไม่ได้ประกัน</span>' : ''}</td>
       <td>${x.status === 'nocase' && x.inRoster ? '<span class="badge b-warn"><i data-lucide="alert-triangle"></i>เข้าเวรแต่ไม่มียอดตรวจ</span>' : x.status === 'off' ? '<span class="badge b-info"><i data-lucide="calendar-plus"></i>นอกตารางเวร</span>' : '<span class="muted">ตรงตาราง</span>'}</td>
     </tr>`).join('')}
