@@ -953,6 +953,36 @@ function cardTester(S, rows) {
   const byRc = S.feeMode === 'receipt' ? new Set(rows.filter(r => (r.cc > 0 || (r.cc == null && r.card)) && r.rc).map(r => r.branch + '|' + r.rc)) : null;
   return r => r.cc == null ? !!r.card : byRc && r.rc ? byRc.has(r.branch + '|' + r.rc) : r.cc > 0;
 }
+/** ลายเซ็นของรายการ DF หนึ่งบรรทัด (ไม่รวมชื่อไฟล์ / ลำดับบรรทัด) ใช้หารายการที่นำเข้าซ้ำ */
+const dfSig = r => [r.key, r.branch || '', r.date || '', r.rc || '', r.pt || '', r.tx || '', r.amount, r.cc ?? '', r.pay ?? '', r.fee ?? ''].join('|');
+/** รายการ DF ที่ซ้ำกันข้ามไฟล์ / อัปโหลดซ้ำ: คืนรายการส่วนเกินที่ควรลบ (คงจำนวนสูงสุดที่พบในไฟล์เดียว) */
+function dfDupes(rows) {
+  const by = new Map();
+  rows.forEach(r => { const k = dfSig(r); (by.get(k) || by.set(k, []).get(k)).push(r); });
+  const extra = [];
+  by.forEach(g => {
+    if (g.length < 2) return;
+    // มีชื่อไฟล์ + ลำดับบรรทัด: บรรทัดเดียวกันจากไฟล์เดียวกัน = ซ้ำแน่นอน · ข้อมูลเดิม (ไม่มีชื่อไฟล์) ถือว่าซ้ำเมื่อเหมือนกันทุกช่อง
+    const tagged = g.filter(r => r.f && r.ln != null);
+    if (tagged.length !== g.length && !g[0].rc) return; // ข้อมูลเดิมที่ไม่มีเลขใบเสร็จ แยกไม่ได้ว่าซ้ำจริง
+    const keepN = 1;
+    const keepLines = new Set(); let kept = 0;
+    g.forEach(r => { const id = r.f && r.ln != null ? r.f + '#' + r.ln : null;
+      if (tagged.length === g.length) { if (!keepLines.has(id)) { keepLines.add(id); return; } extra.push(r); return; }
+      if (kept < keepN) { kept++; return; } extra.push(r); });
+  });
+  return extra;
+}
+function dedupeDF() {
+  if (roBlock()) return;
+  const ex = new Set(dfDupes(state.df.filter(r => !state.period || !r.date || r.date.startsWith(state.period))));
+  if (!ex.size) { toast('ไม่พบรายการ DF ซ้ำ', 'check'); return; }
+  const amt = [...ex].reduce((a, r) => a + (r.amount || 0), 0);
+  if (!confirm(`ลบรายการ DF ที่นำเข้าซ้ำ ${fmt0(ex.size)} รายการ (DF ${fmt(amt)} บาท)?\nรายการที่เหมือนกันทุกช่อง (แพทย์ วันที่ สาขา ใบเสร็จ คนไข้ รายการ ยอด) จะเหลือเพียง 1 รายการ`)) return;
+  state.df = state.df.filter(r => !ex.has(r)); renderAll(); scheduleSync();
+  toast(`ลบ DF ซ้ำ ${fmt0(ex.size)} รายการ (${fmt(amt)} บาท)`, 'trash-2');
+}
+
 function compute() {
   const S = state.settings, per = state.period;
   const inPer = d => !d || !per || d.startsWith(per);
@@ -1118,6 +1148,7 @@ function compute() {
     if (type === 5 && !(p.coName || '').trim()) alerts.push({ c: 'b-red', i: 'building', t: 'RDM: ยังไม่ระบุชื่อบริษัทผู้รับเงิน (ภ.ง.ด.53)', k: 'noco' });
     if (noG) alerts.push({ c: 'b-gray', i: 'shield-off', t: p.noG ? 'ไม่คิดประกัน (ตั้งรายแพทย์)' : `ไม่คิดประกัน (สูตรสาขา${branch})`, k: 'nog', soft: true });
     { const nOv = Object.keys(gOv).filter(x => workDates.includes(x)).length; if (nOv) alerts.push({ c: 'b-gray', i: 'mouse-pointer-click', t: `ฝ่ายบัญชีปรับสิทธิ์ประกัน ${nOv} วัน`, k: 'gov', soft: true }); }
+    { const dx = dfDupes((d.D || []).filter(r => inPer(r.date))); if (dx.length) alerts.push({ c: 'b-red', i: 'copy-x', t: `DF อาจนำเข้าซ้ำ ${dx.length} รายการ (${fmt(dx.reduce((a, r) => a + (r.amount || 0), 0))} บาท)`, k: 'dfdup' }); }
     if (part) alerts.push({ c: 'b-gray', i: 'split', t: `คิดแยกสาขา (ทำ ${part.n} สาขา)`, k: 'part', soft: true });
     let si = state.signInfo && state.signInfo[d.key];
     if (si && part) si = si.filter(x => canonBranch(x.branch) === canonBranch(part.branch));
@@ -1146,7 +1177,7 @@ function compute() {
       const main = p0.branch || mostCommon(d.rBranch) || mostCommon(d.dfBranch) || brs[0];
       brs.forEach(b => {
         const inB = r => (r.branch || main) === b;
-        const pd = build(d.key, d.name, d.R.filter(inB), d.D.filter(inB));
+        const pd = build(d.key, d.name, d.R.filter(inB), d.D.filter(inB)); pd.D = d.D.filter(inB);
         if (empty(pd)) return;
         const pk = `${d.key}@@${b}`, pp = state.doctors[pk] || {};
         calcOne(pd, { ...p0, overrideDays: pp.overrideDays ?? null, overrideDF: pp.overrideDF ?? null, note: pp.note || '', gOv: pp.gOv || null, branch: b }, type, { branch: b, n: brs.length });
@@ -1155,7 +1186,8 @@ function compute() {
   });
   RESULTS = results;
   save();
-  return { outOfPeriod };
+  const dupX = dfDupes(state.df.filter(r => inPer(r.date)));
+  return { outOfPeriod, dupN: dupX.length, dupAmt: dupX.reduce((a, r) => a + (r.amount || 0), 0) };
 }
 
 /* =========================================================================
@@ -1199,6 +1231,7 @@ function renderStatus() {
     row('search-x', 'var(--blue-soft)', 'อยู่ในตารางเวร แต่ไม่พบใน Dentcloud', fmt0(noDF) + ' คน') +
     row('calendar-plus', 'var(--blue-soft)', 'มียอด DF นอกตารางเวร', fmt0(offDays) + ' วัน') +
     row('calendar-x', '#F5F5F7', 'มีใน Dentcloud แต่ไม่มีในตารางเวร', fmt0(noRoster) + ' คน') +
+    (lastInfo.dupN ? `<div style="margin:6px 0;padding:10px 12px;border-radius:12px;background:#FFF1F1;color:#B42318;font-size:12.5px;display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b>พบ DF ที่อาจนำเข้าซ้ำ ${fmt0(lastInfo.dupN)} รายการ (${fmt(lastInfo.dupAmt)} บาท)</b> — ยอด DF และค่าธรรมเนียมบัตรจะถูกนับเกิน<button class="btn btn-sm btn-primary" style="margin-left:auto" onclick="dedupeDF()">ลบรายการซ้ำ</button></div>` : '') +
     (lastInfo.outOfPeriod ? `<div class="muted" style="font-size:11.5px;padding:0 4px">ข้าม ${fmt0(lastInfo.outOfPeriod)} รายการที่อยู่นอกงวด ${esc(periodShort(state.period))}</div>` : '');
 }
 
@@ -1817,6 +1850,7 @@ function extract() {
       if (M.patient >= 0) o.pt = cleanName(cell(r, 'patient'));
       if (M.item >= 0) o.tx = cleanName(cell(r, 'item'));
       if (M.paid >= 0) o.pay = parseNum(cell(r, 'paid')) || 0;
+      o.f = IMP.fileName || ''; o.ln = i;
       out.push(o);
     } else if (IMP.mode === 'long') {
       const date = parseDate(cell(r, 'date')); if (!date) { skipped++; continue; }
@@ -1925,6 +1959,14 @@ async function commitImport() {
     state[kind] = state[kind].filter(o => !bs.has(o.branch)); replaced = before - state[kind].length;
     state.files[kind] = state.files[kind].filter(f => f !== imp.fileName);
   }
+  let dupSkip = 0;
+  if (kind === 'df' && how !== 'all') {
+    // อัปโหลดไฟล์เดิมซ้ำ → แทนที่รายการจากไฟล์นั้น · รายการที่เหมือนกับที่มีอยู่แล้วทุกช่อง → ข้าม (กันนับยอดซ้ำ)
+    const before = state.df.length; state.df = state.df.filter(r => !(r.f && r.f === imp.fileName)); replaced += before - state.df.length;
+    const have = new Map(); state.df.forEach(r => { const k = dfSig(r); have.set(k, (have.get(k) || 0) + 1); });
+    const seenNew = new Map();
+    out = out.filter(o => { const k = dfSig(o), n = (seenNew.get(k) || 0) + 1; seenNew.set(k, n); if (n <= (have.get(k) || 0)) { dupSkip++; return false; } return true; });
+  }
   state[kind] = state[kind].concat(out);
   state.files[kind] = [...state.files[kind].filter(f => f !== imp.fileName), imp.fileName];
   syncPeriodInputs();
@@ -1933,7 +1975,7 @@ async function commitImport() {
   closeModal(); renderAll(); renderPeriodBar();
   if (kind === 'roster') autoPull(true);
   const nCard = kind === 'df' ? out.filter(o => o.card).length : 0;
-  toast(`นำเข้า ${fmt0(out.length)} รายการจาก ${imp.fileName} เข้างวด ${periodShort(state.period)}${replaced ? ` · แทนที่ข้อมูลเดิม ${fmt0(replaced)} รายการ` : ''}${nCard ? ` · รูดบัตร ${fmt0(nCard)} รายการ` : ''}${skipped ? ` · ข้าม ${fmt0(skipped)} รายการของเดือนอื่น` : ''}`);
+  toast(`นำเข้า ${fmt0(out.length)} รายการจาก ${imp.fileName} เข้างวด ${periodShort(state.period)}${replaced ? ` · แทนที่ข้อมูลเดิม ${fmt0(replaced)} รายการ` : ''}${dupSkip ? ` · ข้ามรายการซ้ำ ${fmt0(dupSkip)}` : ''}${nCard ? ` · รูดบัตร ${fmt0(nCard)} รายการ` : ''}${skipped ? ` · ข้าม ${fmt0(skipped)} รายการของเดือนอื่น` : ''}`);
   imp._done?.();
 }
 
@@ -2509,10 +2551,11 @@ function cardRowsByBranch(keys) {
   const S = state.settings, per = state.period, AL = state.aliases || {};
   const sel = new Set(RESULTS.filter(r => keys.has(r.key)).map(r => brOf(r)));
   const docName = {}; RESULTS.forEach(r => docName[r.docKey || r.key] = r.name);
+  const selDoc = new Set(RESULTS.filter(r => keys.has(r.key)).map(r => r.docKey || r.key));
   const by = {};
   state.df.filter(r => !r.date || !per || r.date.startsWith(per)).forEach(r => {
-    const b = canonBranch(r.branch) || r.branch || 'ไม่ระบุสาขา'; if (!sel.has(b)) return;
-    const k = AL[r.key] || r.key; (by[b] = by[b] || {}); (by[b][k] = by[b][k] || { name: docName[k] || r.name, rows: [] }).rows.push(r);
+    const k = AL[r.key] || r.key;
+    const b = canonBranch(r.branch) || r.branch || 'ไม่ระบุสาขา'; if (!sel.has(b) && !(b === 'ไม่ระบุสาขา' && selDoc.has(k))) return; (by[b] = by[b] || {}); (by[b][k] = by[b][k] || { name: docName[k] || r.name, rows: [] }).rows.push(r);
   });
   return by;
 }
