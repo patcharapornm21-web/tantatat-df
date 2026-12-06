@@ -757,7 +757,7 @@ const DEFAULT_SETTINGS = {
   rate1: 3000, rate2: 4000, rate3: 5000, t2Start: 12, t3Start: 20,
   top1: 0, top2: 3, top3: 7, top4: 10,
   t2b1: 10, t2b2: 0, t2b3: 0, t2top1: 0, t2top2: 3, t2top3: 10, opRate: 4000, dailyTop: 0,
-  rate4: 4000, partialGuar: 1200, rdmGuarantee: 500000, wht: 3, t3Guarantee: 150000, t3Sched: 0, defaultType: 1,
+  rate4: 4000, partialGuar: 1200, rdmGuarantee: 500000, wht: 3, t3Guarantee: 150000, t3Sched: 0, t3ExtraRate: 3300, defaultType: 1,
   feeDeduct: true, feeRate: 3, feeExempt: '', feeMode: 'line', fbConfig: '',
   // สูตรรายสาขา (key = ชื่อสาขา) · plus10 = หมอทั่วไปได้ประกัน +10% · opDaily = ผู้ดำเนินการคิดประกันรายวัน · noFee = ไม่หักค่าธรรมเนียมบัตร
   branchRules: { 'บางแสน': { opDaily: true, noFee: true }, 'ศรีราชา': { opDaily: true, noFee: true } },
@@ -1059,7 +1059,7 @@ function compute() {
     const fixedSum = gl.filter(z => z.k === 'h').reduce((t, z) => t + z.a, 0);
     const branch = part ? part.branch : (p.branch || mostCommon(d.rBranch) || mostCommon(d.dfBranch) || '');
     const br = ruleOf(branch, S);
-    let base, G, topPct, tierLabel, perDay = [], ratio = 1, sched = 0, scheme = '', gBonus = 0, opDaily = false, opRate = 0, feeFirst = false;
+    let base, G, topPct, tierLabel, perDay = [], ratio = 1, sched = 0, xRate = 0, xDays = 0, scheme = '', gBonus = 0, opDaily = false, opRate = 0, feeFirst = false;
     if (type === 3 && br.opDaily) {
       // ผู้ดำเนินการ (เช่น บางแสน / ศรีราชา): ประกันรายวัน ไม่มี Top-up · Final = MAX(ประกันรายวันรวม, DF จริง)
       opDaily = true; opRate = +br.opRate || +S.opRate || 0;
@@ -1071,9 +1071,13 @@ function compute() {
       let full = 0; for (let i = 1; i <= days; i++) if (gOf(i).k === 'f') full++;
       ratio = sched > 0 ? Math.min(1, full / sched) : 0;
       base = +p.guarantee || 0;
-      G = Math.min(base, base * ratio + fixedSum);
+      // ทำเกินวันทำงานเต็มเดือน: วันที่เกิน (เช่น วันที่ 22, 23 ของเดือนที่เต็ม 21 วัน) ได้เพิ่มวันละ t3ExtraRate (3,300)
+      xRate = +S.t3ExtraRate || 0; xDays = sched > 0 && xRate ? Math.max(0, full - sched) : 0;
+      G = Math.min(base, base * ratio + fixedSum) + xDays * xRate;
       topPct = S.top4; tierLabel = 'ผู้ดำเนินการ'; feeFirst = true;
-      for (let i = 1; i <= days; i++) { const z = gOf(i); perDay.push(z.k === 'h' ? z.a : z.k === 'n' || sched <= 0 ? 0 : base / sched); }
+      let nf = 0;
+      for (let i = 1; i <= days; i++) { const z = gOf(i); if (z.k === 'f') nf++; perDay.push(z.k === 'h' ? z.a : z.k === 'n' || sched <= 0 ? 0 : (xDays && nf > sched ? xRate : base / sched)); }
+      if (xDays) tierLabel += ` · เกิน ${xDays} วัน`;
     } else if (type === 5) {
       base = +(p.rdmGuarantee ?? S.rdmGuarantee) || 0; G = base; topPct = 0; tierLabel = 'RDM';
       for (let i = 1; i <= days; i++) perDay.push(0);
@@ -1163,7 +1167,7 @@ function compute() {
     results.push({
       key: part ? `${d.key}@@${part.branch}` : d.key, docKey: d.key, part: !!part, name: p.name || d.name, code: p.code || d.code || '', branch, branches: part ? [part.branch] : [...new Set([branch, ...Object.keys(d.rBranch), ...Object.keys(d.dfBranch)].filter(Boolean))], type, p,
       days, source, earned, earnedRaw, dfOverridden, fee: r2(fee), feeApplied: winner === 'df' ? feeApplied : 0,
-      base: r2(base), G, ratio, sched, topPct, topAmt, totalEarned, netEarned, winner, final, hqTop,
+      base: r2(base), G, ratio, sched, xDays, xRate, topPct, topAmt, totalEarned, netEarned, winner, final, hqTop,
       whtPct, wht, net, tierLabel, daily, gHalf, gNone, fixedSum, noG, scheme, gBonus, opDaily, opRate, feeFirst, dupDays, vatInc, whtBase, group: groupOfType(type), dfNoDate: d.dfNoDate, alerts,
       hardAlerts: alerts.filter(a => !a.soft).length, noCase, off,
       dfDays: daily.filter(x => x.amount > 0).length, inRoster: d.inRoster, inDF: d.inDF
@@ -1442,7 +1446,7 @@ function gFormula(r, S) {
   if (r.noG) return 'ไม่คิดประกัน — จ่ายตาม DF จริง';
   if (r.type === 5) return `สัญญา RDM ${fmt(r.base)} ต่อเดือน (ไม่ Prorate · เทียบ DF รวมทุกสาขา)`;
   if (r.type === 4) return `${fmt0(S.rate4)} × ${r.days} วัน`;
-  if (r.type === 3) return r.opDaily ? `ประกันรายวัน ${fmt0(r.opRate)} × ${r.days - r.gHalf - r.gNone} วัน (ไม่มี Top-up)` : `${fmt(r.base)} × (${r.days - r.gHalf - r.gNone} / ${r.sched} วันทำงานเต็มเดือน)`;
+  if (r.type === 3) return r.opDaily ? `ประกันรายวัน ${fmt0(r.opRate)} × ${r.days - r.gHalf - r.gNone} วัน (ไม่มี Top-up)` : (r.xDays ? `${fmt(r.base)} (ครบ ${r.sched} วัน) + ${fmt0(r.xRate)} × ${r.xDays} วันที่เกิน` : `${fmt(r.base)} × (${r.days - r.gHalf - r.gNone} / ${r.sched} วันทำงานเต็มเดือน)`);
   if (r.scheme === 'daily') return `ประกันรายวัน ${fmt0(r.opRate)} × ${r.days - r.gHalf - r.gNone} วัน${r.topPct ? '' : ' (ไม่มี Top-up)'}`;
   return `ขั้นบันได ${stepFormula(r.days, S)}${r.gBonus ? ` × ${(1 + r.gBonus / 100).toFixed(2)} (+${r.gBonus}%)` : ''}`;
 }
@@ -1489,7 +1493,7 @@ function openSettings() {
     <div class="group"><h4><i data-lucide="building-2"></i>ผู้ดำเนินการสาขา (แบบ 3) และค่าเริ่มต้น</h4>
       <div class="fgrid c3">${n('t3Guarantee', 'เงินประกันตามสัญญา / เดือน')}${n('top4', 'Top-up (DF − ค่าบัตร) (%)', 0.1)}${n('opRate', 'ประกันรายวัน: ค่าเริ่มต้น บาท / วัน')}${n('dailyTop', 'หมอทั่วไปสาขาประกันรายวัน: Top-up DF (%)', 0.1)}
       <div class="field"><label>วันทำงานเต็มเดือน งวด ${periodShort(state.period)}</label><input class="input num" type="number" id="perSched" value="${state.periodSched || ''}" placeholder="อัตโนมัติ (${+S.t3Sched || weekdaysIn(state.period || defaultPeriod())} วัน)"><div class="hint">ใส่เมื่อเดือนนี้มีวันหยุด เช่น 21 วัน</div></div>
-      ${n('t3Sched', 'วันทำงานเต็มเดือน (ค่าเริ่มต้น)', 1, '0 = นับวัน จ–ศ ของเดือนอัตโนมัติ')}${n('wht', 'หัก ณ ที่จ่ายเริ่มต้น (%)', 0.01)}
+      ${n('t3Sched', 'วันทำงานเต็มเดือน (ค่าเริ่มต้น)', 1, '0 = นับวัน จ–ศ ของเดือนอัตโนมัติ')}${n('t3ExtraRate', 'ผู้ดำเนินการ: ทำเกินวันเต็มเดือน บวกต่อวัน', 1, 'เช่น ทำ 23 วัน เดือนเต็ม 21 วัน → +3,300 × 2 · 0 = ไม่จ่ายเพิ่ม')}${n('wht', 'หัก ณ ที่จ่ายเริ่มต้น (%)', 0.01)}
       <div class="field"><label>ประเภทเริ่มต้นของแพทย์ใหม่</label><select class="select" data-s="defaultType">${typeOptions(S.defaultType)}</select></div></div></div>
     <div class="group"><label class="tgl"><div><div style="font-weight:600;font-size:13.5px">หักค่าธรรมเนียมบัตรเครดิต</div><div class="muted" style="font-size:12px">ใบเสร็จที่มีการชำระด้วยบัตร → DF ทั้งใบ × อัตราค่าธรรมเนียม · หักเฉพาะกรณี DF ชนะ Guarantee: Final = MAX(Guarantee, Total Earned DF − ค่าธรรมเนียม)</div></div><input type="checkbox" data-s="feeDeduct" ${S.feeDeduct ? 'checked' : ''}><span class="sw"></span></label>
       <div class="fgrid mt-3">${n('feeRate', 'อัตราค่าธรรมเนียม (%)', 0.01)}<div class="field"><label>วิธีคิดค่าธรรมเนียม</label><select class="select" data-s="feeMode"><option value="line" ${S.feeMode !== 'receipt' ? 'selected' : ''}>รายบรรทัด — เฉพาะบรรทัดที่มียอดบัตร &gt; 0</option><option value="receipt" ${S.feeMode === 'receipt' ? 'selected' : ''}>ทั้งใบเสร็จ — ใบที่มีรูดบัตร คิดทุกบรรทัด</option></select></div><div class="field"><label>สาขาที่ไม่หักค่าบัตร</label><div class="hint" style="margin-top:8px">ตั้งในตาราง “สูตรรายสาขา” ด้านล่าง</div></div></div></div>
@@ -2453,7 +2457,7 @@ function paidWorkbook(g, period, opts = {}) {
     line('FEE', 'หักค่าธรรมเนียมบัตรเครดิต', S.feeDeduct ? { f: `-E${T}`, v: -r.fee } : 0, 'มีผลเฉพาะกรณี DF ชนะประกัน', red);
     line('NE', 'DF สุทธิหลังหักค่าธรรมเนียม', { f: `G${L.TE}+G${L.FEE}`, v: r.netEarned });
     const gF = r.type === 5 || !['roster', 'df'].includes(r.source) ? r.G
-      : r.type === 3 && !r.opDaily ? { f: `ROUND(MIN(${r.base},I${T}),2)`, v: r.G } : { f: `ROUND(I${T},2)`, v: r.G };
+      : r.type === 3 && !r.opDaily ? { f: r.xDays ? `ROUND(MIN(${r.base},I${T}-${r.xDays * r.xRate})+${r.xDays * r.xRate},2)` : `ROUND(MIN(${r.base},I${T}),2)`, v: r.G } : { f: `ROUND(I${T},2)`, v: r.G };
     const gLabel = r.type === 5 ? `ค่าตอบแทนตามสัญญา RDM (${fmt(r.base)} ต่อเดือน)` : `เงินประกัน: ${gFormula(r, S)}`;
     line('G', gLabel, gF, typeof gF === 'number' && r.type !== 5 ? 'คำนวณจากจำนวนวัน' : '');
     line('HQ', 'HQ on top = MAX(0, เงินประกัน − Total Earned DF) เมื่อประกันชนะ', { f: `IF(G${L.G}>G${L.NE},MAX(0,G${L.G}-G${L.TE}),0)`, v: r.hqTop }, '', green);
