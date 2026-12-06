@@ -2108,6 +2108,16 @@ function exportExcel() {
    ========================================================================= */
 const EXP = { sel: null, tab: 'excel', open: {} };
 const brOf = r => canonBranch(r.branch) || r.branch || 'ไม่ระบุสาขา';
+const isComboDoc = r => [3, 5].includes(+r.type);
+const COMBO_B = 'ผู้ดำเนินการและ RDM';
+/** กลุ่มที่เลือก Export: หมอทั่วไปแยกตามสาขา · หมอผู้ดำเนินการ + RDM รวมเป็นกลุ่มเดียว เรียงต่อกัน */
+function expGroupsSel() {
+  let G = expGroups().map(g => ({ ...g, rows: g.rows.filter(r => EXP.sel.keys.has(r.key)) })).filter(g => g.rows.length);
+  const X = G.flatMap(g => g.rows.filter(isComboDoc)).sort((a, b) => (+a.type - +b.type) || a.name.localeCompare(b.name, 'th'));
+  G = G.map(g => ({ ...g, rows: g.rows.filter(r => !isComboDoc(r)) })).filter(g => g.rows.length);
+  if (X.length) G.push({ b: COMBO_B, title: 'หมอผู้ดำเนินการและหมอ RDM (รวมทุกสาขา)', code: '', rows: X, combo: true });
+  return G;
+}
 function expGroups() {
   const by = {};
   [...RESULTS].sort((a, b) => a.name.localeCompare(b.name, 'th')).forEach(r => (by[brOf(r)] = by[brOf(r)] || []).push(r));
@@ -2190,7 +2200,7 @@ async function importBank(file) {
 /* ---------- Excel รวมสาขา ---------- */
 function exportBranchExcel(Gin, perIn, fileName) {
   const S = state.settings, period = perIn || state.period;
-  const G = Gin || expGroups().map(g => ({ ...g, rows: g.rows.filter(r => EXP.sel.keys.has(r.key)) })).filter(g => g.rows.length);
+  const G = Gin || expGroupsSel();
   const [y, m] = period.split('-').map(Number), monTH = `${TH_MONTHS[m - 1]} ${y + 543}`;
   const H = ['ลำดับ', 'สาขา', 'ทันตแพทย์', 'รหัสแพทย์', 'วันทำงาน', 'DF ที่ทำได้จริง', 'การันตีขั้นต่ำ\n(รายวัน)', 'การันตี\nรายเดือน', 'Top-up', 'หักค่าธรรมเนียม\nบัตร', 'รายได้รวม\nก่อนหักภาษี', 'ส่วนต่างประกัน\n(HQ จ่ายเพิ่ม)', 'ภาษีหัก 3%\n(มาตรา 40(6))', 'ยอดรับสุทธิ\n(ยอดโอน)', 'ธนาคาร', 'เลขบัญชี', 'แบบยื่นภาษี', 'ผู้รับเงิน (บริษัท)'].map(h => h.replace(/\\n/g, '\n'));
   const NC = H.length, W = [6, 13, 28, 11, 9, 15, 14, 14, 12, 13, 15, 15, 13, 15, 11, 16, 12, 28];
@@ -2223,10 +2233,10 @@ function exportBranchExcel(Gin, perIn, fileName) {
   /** ใส่บล็อกของ 1 สาขาลงในแผ่นงาน (หัวสาขา / หัวตาราง / รายคน / รวม) */
   const block = (aoa, sty, merges, g) => {
     const r0 = aoa.length;
-    aoa.push([`สาขา${/^[ก-๙]/.test(g.b) ? '' : ' '}${g.b}${g.code ? ` (${g.code})` : ''} — ${S.coName}`, ...Array(NC - 1).fill('')]); sty[r0] = () => ST.br; merges.push({ s: { r: r0, c: 0 }, e: { r: r0, c: NC - 1 } });
+    aoa.push([`${g.combo ? g.title : `สาขา${/^[ก-๙]/.test(g.b) ? '' : ' '}${g.b}`}${g.code ? ` (${g.code})` : ''} — ${S.coName}`, ...Array(NC - 1).fill('')]); sty[r0] = () => ST.br; merges.push({ s: { r: r0, c: 0 }, e: { r: r0, c: NC - 1 } });
     aoa.push(H.slice()); sty[r0 + 1] = c => c >= 14 ? ST.headB : ST.head;
-    g.rows.forEach((r, i) => { aoa.push(docRow(r, i, g.b)); const alt = i % 2 === 0; sty[aoa.length - 1] = (c, v) => rowSty(alt, c, v); });
-    const first = r0 + 3, last = aoa.length, tr = ['', `รวมสุทธิ สาขา${/^[ก-๙]/.test(g.b) ? '' : ' '}${g.b} (${g.rows.length} ท่าน)`, '', '', ...Array(NC - 4).fill('')];
+    g.rows.forEach((r, i) => { aoa.push(docRow(r, i, g.combo ? (r.branches || [r.branch]).join(', ') : g.b)); const alt = i % 2 === 0; sty[aoa.length - 1] = (c, v) => rowSty(alt, c, v); });
+    const first = r0 + 3, last = aoa.length, tr = ['', `รวมสุทธิ ${g.combo ? g.b : `สาขา${/^[ก-๙]/.test(g.b) ? '' : ' '}${g.b}`} (${g.rows.length} ท่าน)`, '', '', ...Array(NC - 4).fill('')];
     sumIdx.forEach(c => tr[c] = { f: `SUM(${colName(c)}${first}:${colName(c)}${last})`, v: g.rows.reduce((a, r) => a + (docRow(r, 0, '')[c] || 0), 0) });
     aoa.push(tr); const t = aoa.length - 1; sty[t] = c => sumIdx.includes(c) ? (c === 4 ? ST.tot : ST.totN) : ST.tot; merges.push({ s: { r: t, c: 1 }, e: { r: t, c: 3 } });
     return { totalRow: t + 1 };
@@ -2427,7 +2437,7 @@ function paidWorkbook(g, period, opts = {}) {
   // ---- หน้าสรุปรวม (ดึงยอดจากแผ่นงานรายคนด้วยสูตร)
   const X = mkWS(), { set, mg } = X, NC = 13;
   const t1 = { font: font({ sz: 16, bold: true, color: { rgb: 'FFFFFF' } }), fill: fill(ink), alignment: { vertical: 'center' } };
-  set(0, 0, `สรุปค่าตอบแทนแพทย์ สาขา ${g.b}${g.code ? ` (${g.code})` : ''} — ${monTH}`, t1); mg(0, 0, 0, NC - 1, t1);
+  set(0, 0, `สรุปค่าตอบแทนแพทย์ ${g.title || `สาขา ${g.b}`}${g.code ? ` (${g.code})` : ''} — ${monTH}`, t1); mg(0, 0, 0, NC - 1, t1);
   const t2 = { font: font({ sz: 11, color: { rgb: 'FFFFFF' } }), fill: fill(blue) };
   set(1, 0, `${S.coName} · Final = MAX(DF + Top-up − ค่าธรรมเนียม, การันตี) · หัก ณ ที่จ่ายตามอัตราของแพทย์แต่ละท่าน · ยอดดึงจากแผ่นงานรายคน (แก้ในแผ่นงานรายคนแล้วยอดรวมเปลี่ยนตาม)`, t2); mg(1, 0, 1, NC - 1, t2);
   const hd = { font: font({ sz: 10, bold: true, color: { rgb: lite } }), fill: fill(sand), border: BL, alignment: { horizontal: 'center', vertical: 'center', wrapText: true } };
@@ -2481,12 +2491,12 @@ async function finalizeXlsx(wb, other = {}) {
 }
 async function exportPaidExcel(groups, period, nameOf) {
   period = period || state.period;
-  const G = groups || expGroups().map(g => ({ ...g, rows: g.rows.filter(r => EXP.sel.keys.has(r.key)) })).filter(g => g.rows.length);
+  const G = groups || expGroupsSel(); // หมอผู้ดำเนินการ + RDM → ไฟล์เดียว เรียงต่อกันเหมือนอยู่สาขาเดียว
   if (!G.length) { toast('ยังไม่ได้เลือกแพทย์', 'info'); return; }
   const fn = g => nameOf ? nameOf(g) : safeFile(`${g.code ? g.code + '-' : ''}DF_${g.b}_${period}.xlsx`);
   const idx = r => slipIndex(r.key);
   await loadLib(LIBS.zip);
-  if (G.length === 1) { saveBlob(await finalizeXlsx(paidWorkbook(G[0], period, groups ? {} : { idx })), fn(G[0])); toast(`Export Excel สาขา${G[0].b} (${G[0].rows.length} ท่าน) เรียบร้อย`, 'sheet'); return; }
+  if (G.length === 1) { saveBlob(await finalizeXlsx(paidWorkbook(G[0], period, groups ? {} : { idx })), fn(G[0])); toast(`Export Excel ${G[0].combo ? G[0].b : 'สาขา' + G[0].b} (${G[0].rows.length} ท่าน) เรียบร้อย`, 'sheet'); return; }
   const zip = new JSZip();
   for (const g of G) zip.file(fn(g), await finalizeXlsx(paidWorkbook(g, period, { idx })));
   saveBlob(await zip.generateAsync({ type: 'blob' }), `DF_รายสาขา_${period}.zip`);
@@ -2709,7 +2719,8 @@ async function slipPDF(r, idx) {
 }
 function saveBlob(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500); }
 async function downloadPDFs(keys) {
-  const list = keys.map(k => RESULTS.find(r => r.key === k)).filter(Boolean).sort((a, b) => brOf(a).localeCompare(brOf(b), 'th') || a.name.localeCompare(b.name, 'th'));
+  const fold = r => isComboDoc(r) ? COMBO_B : brOf(r);
+  const list = keys.map(k => RESULTS.find(r => r.key === k)).filter(Boolean).sort((a, b) => fold(a).localeCompare(fold(b), 'th') || a.name.localeCompare(b.name, 'th'));
   if (!list.length) return;
   await Promise.all([ensurePdfMake(), ...(list.length > 1 ? [loadLib(LIBS.zip)] : [])]);
   const fname = r => safeFile(`${r.code ? r.code + '_' : ''}${r.name}_${state.period}.pdf`);
@@ -2717,7 +2728,7 @@ async function downloadPDFs(keys) {
   const zip = new JSZip(), prog = $('#modal .m-foot .btn-primary');
   for (const [i, r] of list.entries()) {
     if (prog) prog.innerHTML = `<span class="spin"></span>กำลังสร้าง PDF ${i + 1}/${list.length}`;
-    zip.folder(safeFile(brOf(r))).file(fname(r), await slipPDF(r, slipIndex(r.key)));
+    zip.folder(safeFile(fold(r))).file(fname(r), await slipPDF(r, slipIndex(r.key)));
   }
   saveBlob(await zip.generateAsync({ type: 'blob' }), `DF_PaySlip_${state.period}.zip`);
   toast(`ดาวน์โหลด PDF ${list.length} ไฟล์ (ZIP แยกโฟลเดอร์ตามสาขา)`, 'file-down');
@@ -3105,7 +3116,7 @@ function scheduleCfg() {
   clearTimeout(PER.cfgTimer);
   PER.cfgTimer = setTimeout(() => {
     const c = cfgPack(), h = hashStr(JSON.stringify(c)); if (h === PER.cfgHash) return;
-    FB.db.doc('meta/config').set({ ...c, updatedAt: ts(), updatedBy: meName() }).then(() => PER.cfgHash = h).catch(e => console.warn(e));
+    FB.db.doc('meta/config').set({ ...c, updatedAt: ts(), updatedBy: meName() }).then(() => { PER.cfgHash = h; syncIndex(); }).catch(e => console.warn(e));
   }, 3000);
 }
 
@@ -3122,7 +3133,7 @@ async function perOnLogin() {
       PER.cfgHash = hashStr(JSON.stringify(cfgPack()));
     }
   } catch (e) { console.warn(e); }
-  PER.cfgLoaded = true;
+  PER.cfgLoaded = true; syncIndex();
   await loadPeriod(state.period, true);
 }
 function perOnLogout() {
@@ -3465,11 +3476,11 @@ function portalMerge(subs) {
       Object.keys(days).sort().forEach(dd => roster.push({ name: d.name, key: k, code: d.code || '', branch: br, date: `${s.period}-${dd}`, src: 'portal', ...(days[dd] && days[dd].g ? { g: days[dd].g, ...(days[dd].ga ? { ga: days[dd].ga } : {}) } : {}) }));
       (sign[k] = sign[k] || []).push({ branch: br, signed: signedOf(s, d.name), status: s.status });
       const p = profile(k, d.name); if (d.code && !p.code) p.code = d.code;
-      const grp = d.group || 'general';
-      if (grp === 'rdm' || !groups[k]) groups[k] = grp;
-      if (!p.typeLocked) { if (grp === 'rdm') p.type = 5; else if (grp === 'operating') p.type = 3; else if ([3, 5].includes(+p.type)) p.type = state.settings.defaultType; }
+      const grp = d.group || 'general', rank = { general: 0, operating: 1, rdm: 2 };
+      if (!groups[k] || rank[grp] > rank[groups[k]]) groups[k] = grp; // หลายสาขาระบุกลุ่มต่างกัน → ใช้ RDM > ผู้ดำเนินการ > ทั่วไป
     });
   });
+  Object.entries(groups).forEach(([k, grp]) => { const p = state.doctors[k]; if (!p || p.typeLocked) return; if (grp === 'rdm') p.type = 5; else if (grp === 'operating') p.type = 3; else if ([3, 5].includes(+p.type)) p.type = state.settings.defaultType; });
   const keep = (state.roster || []).filter(r => r.src !== 'portal' && !brs.has(canonBranch(r.branch || '')));
   const files = (state.files.roster || []).filter(x => !/พอร์ทัล/.test(x));
   if (use.length) files.unshift(`พอร์ทัลสาขา · ${use.length} สาขา`);
@@ -3486,13 +3497,41 @@ function autoPull(force) {
   const had = AUTO.hash != null;
   state.roster = m.roster; state.signInfo = m.sign; state.portalGroups = m.groups; state.files.roster = m.files;
   AUTO.hash = h;
-  renderAll(); scheduleSync();
+  renderAll(); scheduleSync(); syncIndex();
   if (had || force) toast(`อัปเดตวันทำงานจากพอร์ทัลสาขาอัตโนมัติ · ${m.n} สาขา ${fmt0(m.days)} วัน`, 'cloud-download');
 }
 function pullToCalc() {
   if (roBlock()) return;
   if (!(TRACK.subs || []).some(s => s.status)) { toast('ยังไม่มีสาขาที่มีข้อมูลในงวดนี้', 'alert-circle'); return; }
   autoPull(true); setView('calc');
+}
+
+/* ---------- ทะเบียนแพทย์กลาง (doctorIndex/all): ชื่อ · รหัส DT · กลุ่ม — ใช้ร่วมทุกสาขา (ไม่มีเลขบัญชี / ยอดเงิน) ---------- */
+const IDX = { hash: null, timer: null };
+function buildIndex() {
+  const m = new Map(), rank = { general: 0, operating: 1, rdm: 2 };
+  const add = (name, code, group, prio) => {
+    name = cleanName(name || ''); if (!name) return; const k = nkey(name);
+    let x = m.get(k); if (!x) m.set(k, x = { name, code: '', group: 'general', cp: -1 });
+    if (code && prio > x.cp) { x.code = String(code).trim().toUpperCase(); x.cp = prio; }
+    if (group && rank[group] > rank[x.group]) x.group = group;
+  };
+  (TRACK.subs || []).forEach(s => (s.doctors || []).forEach(d => add(d.name, d.code, d.group, 1)));
+  Object.values(DIR.by || {}).forEach(l => l.forEach(d => add(d.name, d.code, d.group, 2)));
+  Object.entries(state.doctors).forEach(([k, p]) => { if (k.includes('@@') || p.manual || !p.name || !p.code) return; add(p.name, p.code, p.typeLocked ? (+p.type === 5 ? 'rdm' : +p.type === 3 ? 'operating' : null) : null, 3); });
+  return [...m.values()].map(({ name, code, group }) => ({ name, code, group })).sort((a, b) => a.name.localeCompare(b.name, 'th'));
+}
+function syncIndex() {
+  if (!accReady() || state.demo || !PER.cfgLoaded) return;
+  clearTimeout(IDX.timer);
+  IDX.timer = setTimeout(async () => {
+    try {
+      if (!DIR.by) await loadDir();
+      if (!IDX.hash) { const c = await FB.db.doc('doctorIndex/all').get(); IDX.hash = c.exists ? hashStr(JSON.stringify(c.data().doctors || [])) : '-'; }
+      const list = buildIndex(), h = hashStr(JSON.stringify(list)); if (h === IDX.hash || !list.length) return;
+      await FB.db.doc('doctorIndex/all').set({ doctors: list, updatedAt: ts(), updatedBy: meName() }); IDX.hash = h;
+    } catch (e) { console.warn('doctorIndex', e); }
+  }, 2500);
 }
 
 /* ---------- Accounting: branches & users ---------- */
@@ -3552,7 +3591,7 @@ async function writeDir(byBranch) {
     const doctors = (byBranch[br.code] || []).sort((x, y) => x.name.localeCompare(y.name, 'th'));
     b.set(FB.db.doc('doctorDir/' + br.code), { branchId: br.code, branchName: br.name, doctors, updatedAt: ts(), updatedBy: meName() });
   });
-  await b.commit(); DIR.by = byBranch;
+  await b.commit(); DIR.by = byBranch; syncIndex();
 }
 async function saveDirImport() {
   const by = {};
@@ -3800,12 +3839,16 @@ async function loadPortal() {
     try { const r = await FB.db.doc('dfResults/' + subId(PT.period, PT.branchId)).get(); if (r.exists) PT.df = r.data(); } catch (e) {}
     PT.dir = [];
     try { const ds = await FB.db.doc('doctorDir/' + PT.branchId).get(); if (ds.exists) PT.dir = ds.data().doctors || []; } catch (e) {}
+    PT.idx = [];
+    try { const ix = await FB.db.doc('doctorIndex/all').get(); if (ix.exists) PT.idx = ix.data().doctors || []; } catch (e) {}
     PT.prevDoctors = [];
     if (!PT.data.doctors.length) {
       const [y, m] = PT.period.split('-').map(Number), pp = m === 1 ? `${y - 1}-12` : `${y}-${pad(m - 1)}`;
       try { const ps = await FB.db.doc('submissions/' + subId(pp, PT.branchId)).get(); if (ps.exists) PT.prevDoctors = ps.data().doctors || []; } catch (e) {}
     }
     PT.dirty = false;
+    // แพทย์ที่ยังไม่มีรหัส → เติมรหัส DT จากทะเบียนกลาง (รหัสเดียวกันทุกสาขา)
+    if (ptEditable()) { let f = 0; PT.data.doctors.forEach(d => { if (d.code) return; const r = ptRef(d.name); if (r.code) { d.code = r.code; f++; } }); if (f) PT.dirty = true; }
     // งวดใหม่ที่ยังไม่มีรายชื่อ → ดึงรายชื่อแพทย์ประจำสาขาให้อัตโนมัติ
     if (!PT.data.doctors.length && PT.dir.length && ptEditable() && FB.profile?.role === 'branch') { ptUseDir(true); PT.autoDir = true; }
   } catch (e) { PT.err = fbErr(e); }
@@ -3846,7 +3889,7 @@ async function ptPeriod(v) {
 window.addEventListener('beforeunload', e => { if (PT.dirty || PT.saving) { e.preventDefault(); e.returnValue = ''; } });
 
 function ptAddDoctor() {
-  const names = [...new Set([...(PT.dir || []), ...PT.prevDoctors].map(d => d.name))].sort((a, b) => a.localeCompare(b, 'th'));
+  const names = [...new Set([...(PT.dir || []), ...PT.prevDoctors, ...(PT.idx || [])].map(d => d.name))].sort((a, b) => a.localeCompare(b, 'th'));
   openModal(`${mHead('เพิ่มแพทย์', 'พิมพ์ชื่อทีละท่าน หรือนำเข้ารายชื่อแพทย์จากไฟล์', '<i data-lucide="user-plus" style="width:19px;height:19px"></i>')}
     <div class="m-body">
       <label class="group flex items-center gap-3" style="cursor:pointer;background:var(--blue-soft);border-color:transparent;margin-bottom:18px">
@@ -3855,7 +3898,7 @@ function ptAddDoctor() {
         <span class="btn btn-primary btn-sm"><i data-lucide="upload"></i>เลือกไฟล์</span>
         <input type="file" accept=".xlsx,.xls,.csv,.txt" style="display:none" onchange="ptDocFile(this.files[0]);this.value=''"></label>
       <div class="fgrid">
-      <div class="field" style="grid-column:1/-1"><label>ชื่อ-นามสกุล ทันตแพทย์ *</label><input class="input" id="pdName" list="pdList" autocomplete="off" oninput="const m=[...(PT.dir||[]),...PT.prevDoctors].find(x=>x.name===this.value);if(m&&m.code)$('#pdCode').value=m.code" onkeydown="if(event.key==='Enter')ptAddDoctorOk()">
+      <div class="field" style="grid-column:1/-1"><label>ชื่อ-นามสกุล ทันตแพทย์ *</label><input class="input" id="pdName" list="pdList" autocomplete="off" oninput="ptRefFill(this)" onkeydown="if(event.key==='Enter')ptAddDoctorOk()">
         <datalist id="pdList">${names.map(n => `<option value="${esc(n)}">`).join('')}</datalist></div>
       <div class="field"><label>รหัสแพทย์ (ถ้ามี)</label><input class="input" id="pdCode" placeholder="DT00000"></div>
       <div class="field" style="grid-column:1/-1"><label>กลุ่มแพทย์ *</label><div class="gcards" id="pdGroup">${Object.entries(GROUPS).map(([g, x], i) => `<label class="gcard ${i ? '' : 'sel'} ${g === 'rdm' ? 'r' : ''}"><input type="radio" name="pdg" value="${g}" ${i ? '' : 'checked'} onchange="document.querySelectorAll('#pdGroup .gcard').forEach(e=>e.classList.toggle('sel',e.contains(this)))"><span><b>${x.t}</b><small>${g === 'general' ? 'สาขาเห็นยอด DF' : g === 'operating' ? 'หมอแขวนป้าย · สาขาเห็นยอด DF' : 'ส่งเฉพาะวันทำงาน · ยอดเป็นความลับ'}</small></span></label>`).join('')}</div></div>
@@ -3913,8 +3956,8 @@ function ptDocImpRender() {
       </div>
       <div style="max-height:52vh;overflow:auto;border:1px solid var(--line);border-radius:14px"><table class="daily" id="diTbl"><thead><tr><th style="width:40px"></th><th>ทันตแพทย์</th><th>รหัส</th><th>กลุ่มแพทย์</th>${X.all ? '<th>สาขาในไฟล์</th>' : ''}</tr></thead><tbody>
       ${rows.map(({ d, i }) => `<tr data-i="${i}"><td><input type="checkbox" ${d.have ? 'disabled' : d.mine ? 'checked' : ''}></td>
-        <td><b style="font-weight:500">${esc(d.name)}</b>${d.have ? ' <span class="badge b-gray">มีในงวดนี้แล้ว</span>' : ''}</td><td class="muted">${esc(d.code || '—')}</td>
-        <td><select class="select" style="height:30px;width:auto;border-radius:99px;font-size:12px" ${d.have ? 'disabled' : ''}>${groupOptions(prevG[nkey(d.name)] || 'general')}</select></td>
+        <td><b style="font-weight:500">${esc(d.name)}</b>${d.have ? ' <span class="badge b-gray">มีในงวดนี้แล้ว</span>' : ''}</td><td class="muted">${esc(d.code || ptRef(d.name).code || '—')}</td>
+        <td><select class="select" style="height:30px;width:auto;border-radius:99px;font-size:12px" ${d.have ? 'disabled' : ''}>${groupOptions(prevG[nkey(d.name)] || ptRef(d.name).group)}</select></td>
         ${X.all ? `<td class="muted" style="font-size:11.5px;white-space:normal;max-width:280px">${esc(d.branches.replace(/(คลินิกทันตกรรม\S*|เดอะ เดนทิสทรี|ดี วัน เดนทัล)\s*/g, '').replace(/สาขา\s*/g, ' · ').replace(/^ · /, '')) || '—'}</td>` : ''}</tr>`).join('') || `<tr><td colspan="5" class="muted" style="text-align:center;padding:18px">ไม่พบแพทย์ของสาขานี้ในไฟล์ — เปิด “แสดงแพทย์ทุกสาขาในไฟล์” เพื่อเลือกเอง</td></tr>`}
       </tbody></table></div>
       <p class="muted" style="font-size:12px;margin:10px 0 0">ตั้งกลุ่มแพทย์ได้ทีละท่าน (ผู้ดำเนินการ / RDM) · แก้ไขภายหลังได้ที่การ์ดของแพทย์</p>
@@ -3926,7 +3969,7 @@ function ptDocImpOk() {
   document.querySelectorAll('#diTbl tr[data-i]').forEach(tr => {
     const cb = tr.querySelector('input[type=checkbox]'); if (!cb.checked || cb.disabled) return;
     const d = X.list[+tr.dataset.i]; if (PT.data.doctors.some(x => nkey(x.name) === nkey(d.name))) return;
-    PT.data.doctors.push({ name: d.name, code: d.code || '', group: tr.querySelector('select').value || 'general' }); n++;
+    PT.data.doctors.push({ name: d.name, code: d.code || ptRef(d.name).code, group: tr.querySelector('select').value || 'general' }); n++;
   });
   if (!n) { toast('ยังไม่ได้เลือกแพทย์', 'info'); return; }
   closeModal(); ptDirty(); renderPortal(); toast(`เพิ่มแพทย์ ${n} ท่านแล้ว`, 'users');
@@ -3934,13 +3977,25 @@ function ptDocImpOk() {
 function ptAddDoctorOk() {
   const name = cleanName($('#pdName').value); if (!validName(name)) { toast('กรุณาระบุชื่อแพทย์', 'alert-circle'); return; }
   if (PT.data.doctors.some(d => nkey(d.name) === nkey(name))) { toast('มีแพทย์ท่านนี้แล้ว', 'info'); return; }
-  PT.data.doctors.push({ name, code: $('#pdCode').value.trim(), group: document.querySelector('#pdGroup input:checked')?.value || 'general' }); closeModal(); ptDirty(); renderPortal(); toast(`เพิ่ม ${name} แล้ว`);
+  PT.data.doctors.push({ name, code: $('#pdCode').value.trim().toUpperCase() || ptRef(name).code, group: document.querySelector('#pdGroup input:checked')?.value || 'general' }); closeModal(); ptDirty(); renderPortal(); toast(`เพิ่ม ${name} แล้ว`);
 }
 function ptUseDir(silent) {
   const prevG = Object.fromEntries((PT.prevDoctors || []).map(d => [nkey(d.name), d.group]));
   const have = new Set(PT.data.doctors.map(d => nkey(d.name))); let n = 0;
-  (PT.dir || []).forEach(d => { if (have.has(nkey(d.name))) return; PT.data.doctors.push({ name: d.name, code: d.code || '', group: prevG[nkey(d.name)] || d.group || 'general' }); n++; });
+  (PT.dir || []).forEach(d => { if (have.has(nkey(d.name))) return; PT.data.doctors.push({ name: d.name, code: d.code || ptRef(d.name).code, group: prevG[nkey(d.name)] || d.group || 'general' }); n++; });
   ptDirty(); if (!silent) { renderPortal(); toast(n ? `เพิ่มแพทย์ประจำสาขา ${n} ท่าน` : 'มีแพทย์ประจำสาขาครบแล้ว', 'users'); }
+}
+/** ข้อมูลแพทย์ที่รู้แล้ว: แพทย์ประจำสาขา > ทะเบียนกลางทุกสาขา > งวดก่อน */
+function ptRef(name) {
+  const k = nkey(name || ''), f = l => (l || []).find(d => nkey(d.name) === k);
+  const a = f(PT.dir) || {}, b = f(PT.idx) || {}, c = f(PT.prevDoctors) || {};
+  const ng = x => x && x !== 'general' ? x : '';
+  return { name: a.name || b.name || c.name || name, code: a.code || b.code || c.code || '', group: ng(a.group) || ng(b.group) || c.group || 'general' };
+}
+function ptRefFill(el) {
+  if (!(PT.idx || []).concat(PT.dir || [], PT.prevDoctors || []).some(d => nkey(d.name) === nkey(el.value))) return;
+  const r = ptRef(el.value); if (r.code) $('#pdCode').value = r.code;
+  const g = document.querySelector(`#pdGroup input[value="${r.group}"]`); if (g) { g.checked = true; document.querySelectorAll('#pdGroup .gcard').forEach(c => c.classList.toggle('sel', c.contains(g))); }
 }
 function ptUsePrev() { PT.data.doctors = PT.prevDoctors.map(d => ({ name: d.name, code: d.code || '', group: d.group || 'general' })); ptDirty(); renderPortal(); }
 function ptRemoveDoctor(ri) {
@@ -3979,7 +4034,7 @@ function mergePortal(out) {
     if (!o.date || !o.date.startsWith(PT.period)) return;
     let doc = PT.data.doctors.find(d => nkey(d.name) === o.key);
     if (!doc) {
-      const ref = [...(PT.dir || []), ...(PT.prevDoctors || [])].find(d => nkey(d.name) === o.key) || {};
+      const ref = ptRef(o.name);
       doc = { name: o.name, code: o.code || ref.code || '', group: ref.group || 'general' }; PT.data.doctors.push(doc);
     } else if (!doc.code && o.code) doc.code = o.code;
     const x = {}; if (o.tin) x.i = o.tin; if (o.tout) x.o = o.tout; if (o.note) x.n = o.note; if (o.g) x.g = o.g; if (o.ga) x.ga = o.ga;
