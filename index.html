@@ -958,19 +958,20 @@ function cardTester(S, rows) {
 const dfSig = r => [(state.aliases || {})[r.key] || r.key, r.date || '', r.rc || '', r.pt || '', r.tx || '', r.amount, r.cc ?? '', r.pay ?? '', r.fee ?? ''].join('|');
 /** รายการ DF ที่ซ้ำกันข้ามไฟล์ / อัปโหลดซ้ำ: คืนรายการส่วนเกินที่ควรลบ (คงจำนวนสูงสุดที่พบในไฟล์เดียว) */
 function dfDupes(rows) {
-  const by = new Map();
-  rows.forEach(r => { const k = dfSig(r); (by.get(k) || by.set(k, []).get(k)).push(r); });
   const extra = [];
-  by.forEach(g => {
-    if (g.length < 2) return;
-    // มีชื่อไฟล์ + ลำดับบรรทัด: บรรทัดเดียวกันจากไฟล์เดียวกัน = ซ้ำแน่นอน · ข้อมูลเดิม (ไม่มีชื่อไฟล์) ถือว่าซ้ำเมื่อเหมือนกันทุกช่อง
-    const tagged = g.filter(r => r.f && r.ln != null);
-    if (tagged.length !== g.length && !g[0].rc) return; // ข้อมูลเดิมที่ไม่มีเลขใบเสร็จ แยกไม่ได้ว่าซ้ำจริง
-    const keepN = 1;
-    const keepLines = new Set(); let kept = 0;
-    g.forEach(r => { const id = r.f && r.ln != null ? r.f + '#' + r.ln : null;
-      if (tagged.length === g.length) { if (!keepLines.has(id)) { keepLines.add(id); return; } extra.push(r); return; }
-      if (kept < keepN) { kept++; return; } extra.push(r); });
+  // 1) แถวที่รู้ไฟล์ + ลำดับบรรทัด: บรรทัดเดียวกันจากไฟล์เดียวกันมากกว่า 1 ครั้ง = ซ้ำแน่นอน
+  const seen = new Set();
+  rows.filter(r => r.f && r.ln != null).forEach(r => { const id = r.f + '#' + r.ln + '#' + dfSig(r); if (seen.has(id)) extra.push(r); else seen.add(id); });
+  // 2) ข้อมูลเดิม (ไม่รู้ไฟล์): ถือว่านำเข้าซ้ำเฉพาะเมื่อ "ทุกบรรทัด" ของแพทย์คนนั้นในวันนั้นซ้ำเป็นจำนวนเท่ากัน (เช่น ทุกบรรทัดมา 2 ชุด)
+  //    ถ้ามีบรรทัดใดที่มีเพียง 1 ครั้ง → บรรทัดที่เหมือนกันคือรายการจริง (เช่น ขูดหินปูน 2 ครั้งในใบเสร็จเดียว) ไม่นับว่าซ้ำ
+  const legacy = rows.filter(r => !(r.f && r.ln != null) && r.rc), byDay = new Map();
+  legacy.forEach(r => { const k = ((state.aliases || {})[r.key] || r.key) + '|' + (r.date || ''); (byDay.get(k) || byDay.set(k, []).get(k)).push(r); });
+  const gcd = (a, b) => b ? gcd(b, a % b) : a;
+  byDay.forEach(list => {
+    const by = new Map(); list.forEach(r => { const k = dfSig(r); (by.get(k) || by.set(k, []).get(k)).push(r); });
+    const g = [...by.values()].reduce((a, l) => gcd(a, l.length), 0);
+    if (g < 2) return;
+    by.forEach(l => extra.push(...l.slice(l.length / g)));
   });
   return extra;
 }
@@ -979,7 +980,9 @@ function dedupeDF() {
   const ex = new Set(dfDupes(state.df.filter(r => !state.period || !r.date || r.date.startsWith(state.period))));
   if (!ex.size) { toast('ไม่พบรายการ DF ซ้ำ', 'check'); return; }
   const amt = [...ex].reduce((a, r) => a + (r.amount || 0), 0);
-  if (!confirm(`ลบรายการ DF ที่นำเข้าซ้ำ ${fmt0(ex.size)} รายการ (DF ${fmt(amt)} บาท)?\nรายการที่เหมือนกันทุกช่อง (แพทย์ วันที่ สาขา ใบเสร็จ คนไข้ รายการ ยอด) จะเหลือเพียง 1 รายการ`)) return;
+  const bb = {}; ex.forEach(r => { const k = (canonBranch(r.branch) || r.branch || 'ไม่ระบุสาขา') + ' · ' + (r.name || r.key); bb[k] = (bb[k] || 0) + (r.amount || 0); });
+  const lst = Object.entries(bb).sort((a, b) => b[1] - a[1]).slice(0, 12).map(([k, v]) => `• ${k}  ${fmt(v)}`).join('\n');
+  if (!confirm(`ลบรายการ DF ที่นำเข้าซ้ำ ${fmt0(ex.size)} รายการ (DF ${fmt(amt)} บาท)?\n\n${lst}${Object.keys(bb).length > 12 ? '\n…' : ''}\n\nแนะนำ: อัปโหลดไฟล์ Dentcloud ของสาขานั้นใหม่แบบ “แทนที่เฉพาะสาขาในไฟล์” จะแม่นยำกว่า\nรายการที่เหมือนกันทุกช่อง (แพทย์ วันที่ สาขา ใบเสร็จ คนไข้ รายการ ยอด) จะเหลือเพียง 1 รายการ`)) return;
   state.df = state.df.filter(r => !ex.has(r)); renderAll(); scheduleSync();
   toast(`ลบ DF ซ้ำ ${fmt0(ex.size)} รายการ (${fmt(amt)} บาท)`, 'trash-2');
 }
