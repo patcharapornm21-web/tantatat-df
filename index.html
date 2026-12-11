@@ -1114,10 +1114,13 @@ function compute() {
     const final = r2(Math.max(G, netEarned));
     const hqTop = winner === 'g' ? r2(Math.max(0, G - totalEarned)) : 0; // HQ จ่ายเพิ่ม = เงินประกัน − DF (ไม่หักค่าธรรมเนียมเมื่อประกันชนะ)
     const whtPct = p.wht === '' || p.wht == null ? S.wht : +p.wht;
-    const vatInc = type === 5 && !!p.vat; // RDM จด VAT: ยอดสัญญารวม VAT แล้ว → หัก ณ ที่จ่ายจากฐานก่อน VAT
+    // VAT: 'inc' = ยอดรวม VAT แล้ว (หัก ณ ที่จ่ายจากฐานก่อน VAT) · 'add' = บวก VAT 7% เพิ่มจากยอด แล้วหัก ณ ที่จ่ายจากฐานก่อน VAT
+    const vatMode = p.vat === 'add' ? 'add' : p.vat && type === 5 ? 'inc' : '';
+    const vatInc = vatMode === 'inc';
     const whtBase = vatInc ? r2(final / 1.07) : final;
+    const vatAdd = vatMode === 'add' ? r2(final * 0.07) : 0;
     const wht = r2(whtBase * whtPct / 100);
-    const net = r2(final - wht);
+    const net = r2(final + vatAdd - wht);
 
     // daily breakdown
     const all = [...new Set([...rDates, ...dfDates])].sort();
@@ -1170,7 +1173,7 @@ function compute() {
       key: part ? `${d.key}@@${part.branch}` : d.key, docKey: d.key, part: !!part, name: p.name || d.name, code: p.code || d.code || '', branch, branches: part ? [part.branch] : [...new Set([branch, ...Object.keys(d.rBranch), ...Object.keys(d.dfBranch)].filter(Boolean))], type, p,
       days, source, earned, earnedRaw, dfOverridden, fee: r2(fee), feeApplied: winner === 'df' ? feeApplied : 0,
       base: r2(base), G, ratio, sched, xDays, xRate, topPct, topAmt, totalEarned, netEarned, winner, final, hqTop,
-      whtPct, wht, net, tierLabel, daily, gHalf, gNone, fixedSum, noG, scheme, gBonus, opDaily, opRate, feeFirst, dupDays, vatInc, whtBase, group: groupOfType(type), dfNoDate: d.dfNoDate, alerts,
+      whtPct, wht, net, tierLabel, daily, gHalf, gNone, fixedSum, noG, scheme, gBonus, opDaily, opRate, feeFirst, dupDays, vatInc, vatAdd, vatMode, whtBase, group: groupOfType(type), dfNoDate: d.dfNoDate, alerts,
       hardAlerts: alerts.filter(a => !a.soft).length, noCase, off,
       dfDays: daily.filter(x => x.amount > 0).length, inRoster: d.inRoster, inDF: d.inDF
     });
@@ -1387,6 +1390,7 @@ function openBreakdown(key) {
       <div class="calc-row hl"><div>4. Total Earned DF <div class="f">Earned DF × (1 + ${r.topPct}%)</div></div><b class="num">${fmt(r.totalEarned)}</b></div>
       ${S.feeDeduct ? `<div class="calc-row"><div>5. หักค่าธรรมเนียมบัตร <div class="f">ใช้เมื่อ DF ชนะ Guarantee</div></div><b class="num">-${fmt(r.fee)}</b></div>` : ''}`}
       <div class="calc-row hl"><div>Final DF ก่อนหักภาษี <div class="f">MAX(${fmt(r.G)}, ${fmt(r.netEarned)}) → ${r.winner === 'g' ? 'Guarantee' : 'Earned DF'}${r.hqTop ? ` · HQ ชดเชย ${fmt(r.hqTop)}` : ''}</div></div><b class="num">${fmt(r.final)}</b></div>
+      ${r.vatAdd ? `<div class="calc-row"><div>บวก VAT 7% <div class="f">Final DF × 7%</div></div><b class="num">+${fmt(r.vatAdd)}</b></div>` : ''}
       ${r.vatInc ? `<div class="calc-row"><div>ฐานก่อน VAT <div class="f">Final ÷ 1.07 (VAT 7% = ${fmt(r.final - r.whtBase)})</div></div><b class="num">${fmt(r.whtBase)}</b></div>` : ''}
       <div class="calc-row"><div>หัก ณ ที่จ่าย ${r.whtPct}% <div class="f">${r.type === 5 ? `ภ.ง.ด.53 · ${esc(payCoOf(r).name || 'ยังไม่ระบุชื่อบริษัท')}` : 'ภ.ง.ด.3 ตาม ม.40(6)'}${r.vatInc ? ' · คำนวณจากฐานก่อน VAT' : ''}</div></div><b class="num">-${fmt(r.wht)}</b></div>
       <div class="calc-row total"><div>ยอดจ่ายสุทธิ (Net Pay)</div><b class="num">${fmt(r.net)}</b></div>
@@ -1405,7 +1409,7 @@ function openBreakdown(key) {
       ${r.opDaily ? '' : `<div class="field"><label>วันทำงานเต็มเดือน (เฉพาะท่านนี้)</label><input class="input num" type="number" value="${p.schedDays ?? ''}" placeholder="ตามงวด (${r.sched})" onchange="updP('${esc(key)}','schedDays',this.value===''?null:+this.value)"></div>`}` : ''}
       ${r.type === 5 ? `
       <div class="field"><label>ยอดการันตีตามสัญญา RDM (บาท/เดือน)</label><input class="input num" type="number" value="${p.rdmGuarantee ?? S.rdmGuarantee}" onchange="updP('${esc(key)}','rdmGuarantee',+this.value)"></div>
-      <div class="field"><label class="tgl" style="margin-top:22px"><span>จดทะเบียน VAT (ยอดรวม VAT แล้ว)</span><input type="checkbox" ${p.vat ? 'checked' : ''} onchange="updP('${esc(key)}','vat',this.checked)"><span class="sw"></span></label></div>
+      <div class="field"><label>ภาษีมูลค่าเพิ่ม (VAT)</label><select class="select" onchange="updP('${esc(key)}','vat',this.value === '' ? false : this.value === 'inc' ? true : this.value)">${[['', 'ไม่จด VAT'], ['add', 'DF + VAT 7% − หัก ณ ที่จ่าย'], ['inc', 'ยอดรวม VAT แล้ว (ถอด VAT ก่อนหัก)']].map(([v, t]) => `<option value="${v}" ${(p.vat === 'add' ? 'add' : p.vat ? 'inc' : '') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
       <div class="field" style="grid-column:1/-1"><label>ชื่อบริษัทผู้รับเงิน (ยื่น ภ.ง.ด.53) *</label><input class="input" value="${esc(p.coName || '')}" placeholder="เช่น บริษัท ภากร เดนทัล จำกัด" onchange="updP('${esc(key)}','coName',this.value.trim())"></div>
       <div class="field"><label>เลขประจำตัวผู้เสียภาษีของบริษัท</label><input class="input num" maxlength="17" value="${esc(p.coTax || '')}" placeholder="0-0000-00000-00-0" onchange="updP('${esc(key)}','coTax',this.value.trim())"></div>
       <div class="field"><label>ที่อยู่บริษัท (สำหรับหนังสือรับรองหัก ณ ที่จ่าย)</label><input class="input" value="${esc(p.coAddr || '')}" onchange="updP('${esc(key)}','coAddr',this.value.trim())"></div>` : ''}
@@ -2464,11 +2468,12 @@ function paidWorkbook(g, period, opts = {}) {
     line('G', gLabel, gF, typeof gF === 'number' && r.type !== 5 ? 'คำนวณจากจำนวนวัน' : '');
     line('HQ', 'HQ on top = MAX(0, เงินประกัน − Total Earned DF) เมื่อประกันชนะ', { f: `IF(G${L.G}>G${L.NE},MAX(0,G${L.G}-G${L.TE}),0)`, v: r.hqTop }, '', green);
     line('F', 'ฐานจ่ายก่อนภาษี (Final DF) = MAX(เงินประกัน, DF สุทธิ)', { f: `MAX(G${L.G},G${L.NE})`, v: r.final }, r.winner === 'g' ? 'จ่ายตาม Guarantee' : 'จ่ายตาม Earned DF');
+    if (r.vatAdd) line('V', 'บวกภาษีมูลค่าเพิ่ม VAT 7% (ของฐานจ่ายก่อนภาษี)', { f: `ROUND(G${L.F}*0.07,2)`, v: r.vatAdd }, '', green);
     line('W', `หักภาษี ณ ที่จ่าย ${r.whtPct}% (${pndOf(r)})${r.vatInc ? ' · ฐานก่อน VAT' : ''}`, { f: r.vatInc ? `-ROUND(G${L.F}/1.07*${wp},2)` : `-ROUND(G${L.F}*${wp},2)`, v: -r.wht }, '', red);
     rr++;
     const netS = { font: font({ sz: 13, bold: true, color: { rgb: 'FFFFFF' } }), fill: fill(blue), alignment: { vertical: 'center' } };
     set(rr, 0, '  ยอดเงินสุทธิที่โอนเข้าบัญชี (NET PAYOUT AMOUNT)', netS); mg(rr, 0, rr, 4, netS);
-    set(rr, 5, { f: `G${L.F}+G${L.W}`, v: r.net }, { ...netS, font: font({ sz: 20, bold: true, color: { rgb: 'FFFFFF' } }), numFmt: NUM, alignment: { horizontal: 'right', vertical: 'center' } }); mg(rr, 5, rr, 9, netS); hgt(rr, 34);
+    set(rr, 5, { f: r.vatAdd ? `G${L.F}+G${L.V}+G${L.W}` : `G${L.F}+G${L.W}`, v: r.net }, { ...netS, font: font({ sz: 20, bold: true, color: { rgb: 'FFFFFF' } }), numFmt: NUM, alignment: { horizontal: 'right', vertical: 'center' } }); mg(rr, 5, rr, 9, netS); hgt(rr, 34);
     const netRow = rr + 1; rr += 2;
     // ---- 4 ลายมือชื่อ
     sec(rr, '4  ลายมือชื่อผู้รับเงินและผู้มีอำนาจอนุมัติ'); rr++;
@@ -2854,6 +2859,7 @@ function slipHTML(r, idx) {
       ${L(gText, fmt(r.G))}
       ${L('HQ on top = MAX(0, เงินประกัน − DF)', fmt(r.hqTop))}
       ${L('ฐานจ่ายก่อนภาษี (Final DF) = MAX(Guarantee, Total Earned DF)', fmt(r.final), r.winner === 'g' ? 'จ่ายตาม Guarantee' : 'จ่ายตาม Earned DF')}
+      ${r.vatAdd ? L('บวกภาษีมูลค่าเพิ่ม VAT 7% (ของฐานจ่ายก่อนภาษี)', '+' + fmt(r.vatAdd)) : ''}
       ${r.vatInc ? L('ฐานก่อน VAT (ยอดรวม VAT 7%)', fmt(r.whtBase), 'VAT ' + fmt(r.final - r.whtBase)) : ''}
       ${L(`หักภาษี ณ ที่จ่าย ${r.whtPct}% (${pndOf(r)})${r.vatInc ? ' จากฐานก่อน VAT' : ''}`, '-' + fmt(r.wht))}
       <tr class="net"><td></td><td>ยอดเงินสุทธิที่โอนเข้าบัญชี (NET PAYOUT AMOUNT)</td><td class="r">${fmt(r.net)}</td><td></td></tr>
